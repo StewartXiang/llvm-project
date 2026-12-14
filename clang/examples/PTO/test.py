@@ -51,6 +51,9 @@ class Frontend(unittest.TestCase):
         self.assertRegex(ir, r'scf.if %write \{\s*pto.tstore')
         Path('guard.pto').write_text(ir)
 
+    def test_local_names(self):
+        self.assertEqual(self.compile(SOURCE), self.compile(SOURCE.replace('out', 'rows')))
+
     def test_operands(self):
         ir = self.compile(SOURCE.replace('dst, a, b);', 'dst, b, a);'))
         self.assertIn('pto.tadd ins(%y, %x ', ir)
