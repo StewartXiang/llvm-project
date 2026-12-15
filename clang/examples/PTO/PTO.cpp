@@ -39,6 +39,7 @@ class Emitter {
   ASTContext &C;
   const FunctionDecl *Kernel;
   const VarDecl *IV = nullptr;
+  const ValueDecl *Inputs[2] = {};
   Bindings Tiles;
   QualType Type;
   int Rows = 0, Cols = 0;
@@ -102,6 +103,29 @@ class Emitter {
            Inc->isIncrementOp() && ref(Inc->getSubExpr()) == IV;
   }
 
+  // Only transparent braces and selected compile-time branches may wrap a
+  // single operation. In particular, never discard an if initializer.
+  const Stmt *single(const Stmt *S) const {
+    while (S) {
+      if (auto *B = dyn_cast<CompoundStmt>(S)) {
+        if (B->size() != 1)
+          return nullptr;
+        S = *B->body_begin();
+        continue;
+      }
+      auto *If = dyn_cast<IfStmt>(S);
+      if (!If || !If->isConstexpr())
+        return S;
+      if (If->getInit() || If->getConditionVariable())
+        return nullptr;
+      auto Selected = If->getNondiscardedCase(C);
+      if (!Selected)
+        return nullptr;
+      S = *Selected;
+    }
+    return nullptr;
+  }
+
   // A helper is a single reference-only forwarding expression. Bind its
   // parameters to existing SSA handles, never to fresh allocations.
   bool add(const CallExpr *Call, const Bindings &Env, bool Nested = false) {
@@ -139,20 +163,22 @@ class Emitter {
         return false;
       Local[P] = Arg[I];
     }
-    auto *Inner = dyn_cast<CallExpr>(*Body->body_begin());
+    auto *Inner = dyn_cast_or_null<CallExpr>(single(Body));
     return Inner && add(Inner, Local, true);
   }
 
   bool statement(const Stmt *S) {
+    S = single(S);
+    if (!S) return false;
     auto *Guard = dyn_cast<IfStmt>(S);
     if (Guard) {
       if (Kernel->getNumParams() != 5 || Guard->getInit() ||
           Guard->getConditionVariable() || Guard->getElse() ||
           ref(Guard->getCond()) != Kernel->getParamDecl(4))
         return false;
-      S = Guard->getThen();
+      S = single(Guard->getThen());
     }
-    auto *Call = dyn_cast<CallExpr>(S);
+    auto *Call = dyn_cast_or_null<CallExpr>(S);
     if (!Call || !Call->getDirectCallee() || Call->getNumArgs() != 3)
       return false;
     auto *F = Call->getDirectCallee();
@@ -169,26 +195,30 @@ class Emitter {
       return false;
     auto *T = ref(Call->getArg(Store ? 1 : 0));
     auto *Base = ref(Call->getArg(Store ? 0 : 1));
-    if (!T || !Tiles.count(T) ||
-        Base != Kernel->getParamDecl(Store ? 2 : Loads))
+    if (!T || !Tiles.count(T) || !Base)
       return false;
     auto Name = Tiles.lookup(T);
+    unsigned Index = 2;
     if (Store) {
-      if (Name != Result)
+      if (Name != Result || Base != Kernel->getParamDecl(2))
         return false;
       ++Stores;
     } else {
-      if (T == First)
+      // Match the pointer declaration, not the order of the two loads.
+      Index = Base == Kernel->getParamDecl(0) ? 0 : 1;
+      if (Base != Kernel->getParamDecl(Index) || Inputs[Index] ||
+          Inputs[1 - Index] == T)
         return false;
-      if (++Loads == 1)
-        First = T;
-      else
+      Inputs[Index] = T;
+      if (++Loads == 2)
         for (const auto &E : Tiles)
-          if (E.first != T && E.first != First)
+          if (E.first != Inputs[0] && E.first != Inputs[1])
             Result = E.second;
     }
-    auto Part = Store ? "%pc" : Loads == 1 ? "%pa" : "%pb";
-    auto View = Store ? "%C" : Loads == 1 ? "%A" : "%B";
+    const char *Parts[] = {"%pa", "%pb", "%pc"};
+    const char *Views[] = {"%A", "%B", "%C"};
+    auto Part = Parts[Index];
+    auto View = Views[Index];
     OS << "      " << Part << " = pto.partition_view " << View
        << ", offsets = [%off, %z], sizes = [%rows, %cols] : !G -> !P\n";
     if (Guard)
@@ -203,7 +233,7 @@ class Emitter {
       OS << "      }\n";
     return true;
   }
-  const ValueDecl *First = nullptr;
+
 
 public:
   Emitter(ASTContext &C, const FunctionDecl *K) : C(C), Kernel(K) {}
@@ -240,9 +270,13 @@ public:
         return;
       }
       for (auto *D : Decl->decls()) {
-        if (isa<TypeAliasDecl>(D))
+        if (isa<TypeAliasDecl, StaticAssertDecl>(D))
           continue;
         auto *V = dyn_cast<VarDecl>(D);
+        if (V && V->isConstexpr() && V->getType()->isIntegerType() &&
+            !V->getType().isVolatileQualified() && V->getInit() &&
+            !V->getInit()->HasSideEffects(C))
+          continue;
         if (!V || !declare(V)) {
           fail(D->getLocation(), "declaration");
           return;
@@ -274,7 +308,7 @@ public:
     for (auto *S : Body->body())
       if (auto *DS = dyn_cast<DeclStmt>(S))
         for (auto *D : DS->decls())
-          if (auto *V = dyn_cast<VarDecl>(D))
+          if (auto *V = dyn_cast<VarDecl>(D); V && Tiles.count(V))
             OS << "    " << Tiles.lookup(V) << " = pto.alloc_tile : !V\n";
     OS << "    scf.for %i = %z to %n step %one {\n      %off = arith.muli %i, "
           "%rows : index\n";
