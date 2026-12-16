@@ -34,6 +34,7 @@ PTO_PLUGIN=$PWD/build/lib/PTO.so CLANG=clang++-18 \
 | Helper `float*` to `const float*` narrowing | `positive/helper_const_narrow.cpp` | pointer argument keeps effective read-only form |
 | Helper scalar/bool parameters from computed values | `positive/helper_scalar_expr.cpp` | inline binds index and `i1` SSA into helper scope |
 | Ternary over pure scalar expressions | `positive/ternary.cpp` | `arith.select` for index and `i1` values |
+| Boolean equality/inequality | `positive/bool_compare.cpp` | promoted bool comparison via `arith.xori` |
 
 Existing P0/P1 fixtures (`tests/positive`, `tests/negative`, `e2e/`) cover the
 earlier Tile shape/dtype/valid-row/reduction/broadcast semantics.
@@ -56,6 +57,8 @@ earlier Tile shape/dtype/valid-row/reduction/broadcast semantics.
 | Derived Tile class | `negative/derived_tile.cpp` | unsupported declaration |
 | `throw` / `new` | `negative/throw_expr.cpp`, `negative/new_expr.cpp` | unsupported statement / declaration |
 | Failing `static_assert`, `auto` by-value Tile copy | `negative/static_assert_fail.cpp`, `negative/auto_by_value.cpp` | rejected by Clang before plugin IR |
+| Explicit template args making primitive destination const/volatile | `negative/explicit_const_load.cpp`, `negative/explicit_const_store.cpp`, `negative/explicit_volatile.cpp` | rejected by instantiated parameter type check |
+| Division/remainder by a runtime operand inside protected `&&`/`?:` | `negative/protected_div.cpp`, `negative/ternary_div.cpp` | rejected: denominator must be a nonzero constant |
 
 ## Known boundaries
 
@@ -65,7 +68,11 @@ earlier Tile shape/dtype/valid-row/reduction/broadcast semantics.
   later `long` parameters are scalar indices. Loop bounds and offsets must stay
   inside that extent (checked by the user contract, not proven statically).
 - `&&`/`||` conditions are lowered eagerly; operands are restricted to pure
-  scalar expressions, so observable short-circuit side effects are rejected.
+  scalar expressions, and division/remainder requires a compile-time nonzero
+  divisor, so observable short-circuit traps/side effects are rejected.
+- Primitive template arguments are checked after substitution: the destination
+  of `load/add_into/.../store` cannot become const or volatile through explicit
+  template arguments.
 - `auto` by value, member functions, arrays/multi-buffers, user aggregates,
   explicit view/slice construction, arbitrary casts, exceptions and heap
   allocation remain unsupported and fail closed.
