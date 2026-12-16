@@ -64,6 +64,7 @@ set_target_properties(PTO PROPERTIES PREFIX ""
 add_custom_target(PTO_headers ALL
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/include"
           "${CMAKE_CURRENT_BINARY_DIR}/include")
+add_dependencies(PTO PTO_headers)
 if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME frontend COMMAND ${CMAKE_COMMAND} -E env

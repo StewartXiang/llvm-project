@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import re
 import sys
 import unittest
-from pathlib import Path
 from test_frontend import TESTS, compile_fixture
 
 sys.path.insert(0, str(TESTS.parent / "e2e"))
@@ -25,6 +25,13 @@ class ResidualE2E(unittest.TestCase):
             check_ir.check(ir.replace("pto.tsub ins(", "pto.tadd ins("))
         with self.assertRaises(AssertionError):
             check_ir.check(ir.replace("valid_row =", "unused_row ="))
+        with self.assertRaises(AssertionError):
+            check_ir.check(re.sub(r'(pto.tsub ins\()(%\w+), (%\w+)', r'\1\3, \2', ir))
+        lines = ir.splitlines()
+        a, b = [i for i, l in enumerate(lines) if l.strip().startswith(('pto.tadd ', 'pto.tsub '))]
+        lines[a], lines[b] = lines[b], lines[a]
+        with self.assertRaisesRegex(AssertionError, 'use before definition'):
+            check_ir.check('\n'.join(lines))
 
 
 if __name__ == "__main__":

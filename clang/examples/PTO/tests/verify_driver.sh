@@ -39,9 +39,10 @@ CLANG="$fake" FAKE_VERSION=unknown reject
 # Build and unpack the actual archive, not just cmake --install.
 package="$tmp/package"
 mkdir "$package"
-(cd "$build" && "$cpack" --config CPackConfig.cmake >/dev/null)
-archive=$(ls "$build"/pto-frontend-*.tar.gz | head -n 1)
-tar xzf "$archive" -C "$package"
+(cd "$build" && "$cpack" --config CPackConfig.cmake -B "$tmp/fresh" >/dev/null)
+archives=("$tmp/fresh"/pto-frontend-*.tar.gz)
+[[ ${#archives[@]} == 1 && -f ${archives[0]} ]]
+tar xzf "${archives[0]}" -C "$package"
 test -x "$package/bin/ptoc"
 test -f "$package/lib/PTO.so"
 CLANG="$host" "$package/bin/ptoc" "$package/share/pto/vector.cpp" > "$tmp/package.pto"

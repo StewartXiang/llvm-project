@@ -27,7 +27,7 @@ cmake --install build --prefix "$prefix"
 cmake --build build --target package
 ```
 
-For separately unpacked Clang headers pass `-DCLANG_INCLUDE=/path/to/include`. For direct use: `clang++-18 -std=c++20 -fsyntax-only -Iinclude -Xclang -load -Xclang ./build/PTO.so -Xclang -plugin -Xclang emit-pto vector.cpp`.
+For separately unpacked Clang headers pass `-DCLANG_INCLUDE=/path/to/include`. Before installation run `build/bin/ptoc vector.cpp` or `clang++-18 -std=c++20 -fsyntax-only -Iinclude -Xclang -load -Xclang ./build/lib/PTO.so -Xclang -plugin -Xclang emit-pto vector.cpp`.
 The configure step rejects a `CMAKE_CXX_COMPILER` that is not Clang with the same numeric version as `LLVM_CONFIG` and the Clang headers. Build with `-DCMAKE_CXX_COMPILER=clang++-18`.
 
 ## Interface and limits

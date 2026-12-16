@@ -11,6 +11,10 @@ bool diagnose(ASTContext &C, SourceLocation Loc, llvm::StringRef Message) {
 }
 
 std::optional<Param> parameter(ASTContext &C, QualType T) {
+  // A by-value const qualifier does not change the ABI. Volatile reads do
+  // have observable effects and cannot be replaced by one SSA argument.
+  if (T.isVolatileQualified())
+    return std::nullopt;
   if (C.hasSameUnqualifiedType(T, C.LongTy))
     return Param{Param::Count};
   if (C.hasSameUnqualifiedType(T, C.BoolTy))

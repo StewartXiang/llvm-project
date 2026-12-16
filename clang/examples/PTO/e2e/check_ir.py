@@ -20,6 +20,8 @@ def _const(line):
 
 
 def check(ir):
+    if not __debug__:
+        raise RuntimeError('IR checker requires Python assertions; disable -O/PYTHONOPTIMIZE')
     assert 'pto.target_arch = "a5"' in ir, "target_arch a5 missing"
     assert "pto.entry" in ir and "kernel_kind<vector>" in ir
     assert "func.call" not in ir
@@ -48,14 +50,18 @@ def check(ir):
     stores = {}
     loop = remaining = valid = None
     step_name = None
+    closed = False
 
     def need_const(name, value):
         assert consts.get(name) == value, (name, consts.get(name), value)
 
     for raw in ir.splitlines():
         line = raw.strip()
+        if line == '}' and loop is not None:
+            closed = True
         if not line or line.startswith(("module ", "//", "return", "}", "!", "func.func ")):
             continue
+        assert not closed, 'unexpected operation after loop'
         c = _const(line)
         if c:
             consts[c[0]] = c[1]
@@ -123,7 +129,7 @@ def check(ir):
             assert m, line
             p, view, off, z, rows, cols = m.groups()
             assert view in views, "partition of unknown view"
-            assert off == loop and z == next(k for k, v in consts.items() if v == 0), "row offset = iv, col offset = 0"
+            assert off == loop and consts.get(z) == 0, "row offset = iv, col offset = 0"
             assert rows == valid, "partition rows must be valid extent"
             need_const(cols, 64)
             parts[p] = views[view]
@@ -142,6 +148,7 @@ def check(ir):
             assert m, line
             kind, a, b, d = m.groups()
             assert a in allocs and b in allocs and d in allocs, "binary on unknown tile"
+            assert {a, b} <= loads.keys() | binary.keys(), 'use before definition'
             assert d not in loads and d not in binary, "destination must be a fresh handle"
             binary[d] = (kind, a, b)
             continue
@@ -150,12 +157,12 @@ def check(ir):
                 r"pto\.tstore ins\((%[\w.$-]+) : " + re.escape(V) + r"\) outs\((%[\w.$-]+) : " + re.escape(P) + r"\)", line)
             assert m, line
             t, p = m.groups()
-            assert t in allocs and p in parts and t not in stores, "store of unknown tile/view"
+            assert t in binary and p in parts and t not in stores, "store of unknown or undefined result"
             stores[t] = parts[p]
             continue
         raise AssertionError("unexpected IR line: " + line)
 
-    assert loop is not None and remaining is not None and valid is not None, "loop not lowered"
+    assert closed and remaining is not None and valid is not None, "loop not lowered"
     assert len(views) == 4 and set(views.values()) == set(params[:4]), views
     assert len(parts) == 4, parts
     assert len(allocs) == 5, allocs
