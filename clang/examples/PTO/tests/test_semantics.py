@@ -243,6 +243,12 @@ class Semantics(unittest.TestCase):
         self.assertRegex(ir, r"arith\.select %\w+, %\w+, %\w+ : index")
         self.assertRegex(ir, r"arith\.select %\w+, %\w+, %\w+ : i1")
 
+    def test_bool_compare(self):
+        ir = self.emit("bool_compare", "arith.cmpi", "arith.xori")
+        self.assertEqual(ir.count("scf.if"), 2)
+        self.assertIn("arith.xori", ir)
+        self.assertIn("arith.cmpi sgt", ir)
+
     def test_clang_rejects(self):
         for name, message in [("static_assert_fail", "static assertion failed"),
                               ("auto_by_value", "deleted")]:
@@ -264,7 +270,8 @@ class Semantics(unittest.TestCase):
             ("pointer_runtime_offset", "unsupported transfer", "a + n"),
             ("rowmode_guard", "row mode only supports runtime branches inside the loop",
              "if (h == 0) return;"),
-            ("helper_const_store", "unsupported transfer", "store(dst, x, i)"),
+            ("helper_const_store", "cannot write through a const tile destination",
+             "store(dst, x, i)"),
             ("while_loop", "unsupported statement", "while (i < n)"),
             ("continue_loop", "unsupported statement", "continue;"),
             ("break_loop", "unsupported statement", "break;"),
@@ -272,6 +279,13 @@ class Semantics(unittest.TestCase):
             ("derived_tile", "unsupported declaration", "MyTile x;"),
             ("throw_expr", "unsupported statement", "throw 1;"),
             ("new_expr", "unsupported declaration", "int *p = new int;"),
+            ("explicit_const_load", "cannot write through a const tile destination",
+             "load<const T>"),
+            ("explicit_const_store", "cannot write through a const tile destination",
+             "store<T, const float>"),
+            ("explicit_volatile", "volatile destination", "load<volatile T>"),
+            ("protected_div", "unsupported condition", "n / d > 0"),
+            ("ternary_div", "unsupported scalar declaration", "const long q ="),
         ]
         for name, message, anchor in cases:
             with self.subTest(name=name):

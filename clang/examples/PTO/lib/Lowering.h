@@ -17,6 +17,12 @@ std::optional<Param> parameter(ASTContext &, QualType);
 bool diagnose(ASTContext &, SourceLocation, llvm::StringRef);
 void lowerKernel(ASTContext &, const FunctionDecl *);
 
+struct PointerValue {
+  std::string SSA;
+  Element DType;
+  Param::Kind Form;
+};
+
 // Lexical bindings use declaration identity. Copies at region boundaries share
 // the builder, but only definitely initialized handles survive control joins.
 struct Scope {
@@ -24,7 +30,7 @@ struct Scope {
   llvm::DenseMap<const ValueDecl *, unsigned> ArgAliases;
   llvm::DenseMap<const ValueDecl *, std::string> IndexValues;
   llvm::DenseMap<const ValueDecl *, std::string> BoolValues;
-  llvm::DenseMap<const ValueDecl *, Param::Kind> ParamForms;
+  llvm::DenseMap<const ValueDecl *, PointerValue> Pointers;
   std::set<const ValueDecl *> ReadOnly;
   std::set<unsigned> Initialized;
   const VarDecl *Index = nullptr;
@@ -40,11 +46,6 @@ struct Operation {
   const char *Mnemonic;
 };
 const Operation *resolve(const FunctionDecl *);
-struct PointerValue {
-  std::string SSA;
-  Element DType;
-  Param::Kind Form;
-};
 
 class Lowering {
   ASTContext &C;

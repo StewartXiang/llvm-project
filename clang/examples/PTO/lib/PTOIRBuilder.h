@@ -69,6 +69,7 @@ public:
   std::string boolNot(const std::string &V);
   std::string boolAnd(const std::string &L, const std::string &R);
   std::string boolOr(const std::string &L, const std::string &R);
+  std::string boolXor(const std::string &L, const std::string &R);
   std::string compare(const char *Pred, const std::string &L,
                       const std::string &R);
   std::string arith(const char *Op, const std::string &L, const std::string &R);

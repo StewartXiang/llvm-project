@@ -41,6 +41,34 @@ static bool writable_target(const Expr *E, const Scope &Env) {
   return !D || !Env.ReadOnly.count(D);
 }
 
+static const char *primitiveDestProblem(const FunctionDecl *F) {
+  QualType T = F->getParamDecl(0)->getType();
+  QualType B = T;
+  if (T->isReferenceType())
+    B = T.getNonReferenceType();
+  else if (T->isPointerType())
+    B = T->getPointeeType();
+  if (B.isVolatileQualified())
+    return "unsupported primitive signature: volatile destination";
+  if (B.isConstQualified())
+    return "cannot write through a const tile destination";
+  return nullptr;
+}
+
+static bool hasVolatileParameter(const FunctionDecl *F) {
+  for (auto *P : F->parameters()) {
+    QualType T = P->getType();
+    QualType B = T;
+    if (T->isReferenceType())
+      B = T.getNonReferenceType();
+    else if (T->isPointerType())
+      B = T->getPointeeType();
+    if (B.isVolatileQualified())
+      return true;
+  }
+  return false;
+}
+
 bool Lowering::call(const CallExpr *E, Scope &Env) {
   auto *F = E->getDirectCallee();
   if (!F || isa<CXXMethodDecl>(F) || F->isVariadic() ||
@@ -51,6 +79,10 @@ bool Lowering::call(const CallExpr *E, Scope &Env) {
     return helper(E, F, Env);
   if (E->getNumArgs() != Op->Arity || F->hasBody())
     return error(E, "unsupported primitive signature");
+  if (const char *Msg = primitiveDestProblem(F))
+    return error(E, Msg);
+  if (hasVolatileParameter(F))
+    return error(E, "unsupported primitive signature: volatile parameter");
   switch (Op->Form) {
   case Operation::Load:
   case Operation::Store:
@@ -188,21 +220,16 @@ bool Lowering::helper(const CallExpr *E, const FunctionDecl *F, Scope &Env) {
       Local.BoolValues[P] = *V;
       continue;
     }
-    auto Arg = argument(A, Env);
-    if (!Arg)
+    auto PV = pointerBase(A, Env);
+    if (!PV)
       return error(E, "unsupported helper argument: expected a pointer "
                       "argument");
-    auto AF = Args[*Arg].Form;
-    if (AF != Param::Buffer && AF != Param::Input)
-      return error(E, "unsupported helper argument: expected a pointer "
-                      "argument");
-    if (Kind->DType != Args[*Arg].DType ||
-        !(Kind->Form == AF ||
-          (Kind->Form == Param::Input && AF == Param::Buffer)))
+    if (Kind->DType != PV->DType ||
+        !(Kind->Form == PV->Form ||
+          (Kind->Form == Param::Input && PV->Form == Param::Buffer)))
       return error(E, "unsupported helper argument: pointer parameter does "
                       "not match the caller argument");
-    Local.ArgAliases[P] = *Arg;
-    Local.ParamForms[P] = Kind->Form;
+    Local.Pointers[P] = PointerValue{PV->SSA, PV->DType, Kind->Form};
   }
   Stack.push_back(Def);
   bool OK = stmt(Body, Local);

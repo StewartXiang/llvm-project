@@ -128,6 +128,11 @@ std::string Builder::boolOr(const std::string &L, const std::string &R) {
   line(D + " = arith.ori " + L + ", " + R + " : i1");
   return D;
 }
+std::string Builder::boolXor(const std::string &L, const std::string &R) {
+  auto D = fresh();
+  line(D + " = arith.xori " + L + ", " + R + " : i1");
+  return D;
+}
 void Builder::otherwise() {
   --Depth;
   line("} else {");

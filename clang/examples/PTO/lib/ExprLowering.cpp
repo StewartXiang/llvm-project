@@ -60,6 +60,11 @@ std::optional<std::string> Lowering::indexValue(const Expr *E, Scope &Env) {
   if (auto V = intConstValue(E, C))
     return IR.indexConstant(*V);
   if (auto *B = dyn_cast<BinaryOperator>(E)) {
+    if (B->getOpcode() == BO_Div || B->getOpcode() == BO_Rem) {
+      auto D = intConstValue(B->getRHS(), C);
+      if (!D || *D == 0)
+        return std::nullopt;
+    }
     const char *Op = nullptr;
     switch (B->getOpcode()) {
     case BO_Add:
@@ -131,6 +136,25 @@ std::optional<std::string> Lowering::condition(const Expr *E, Scope &Env) {
         return std::nullopt;
       return B->getOpcode() == BO_LAnd ? IR.boolAnd(*L, *R) : IR.boolOr(*L, *R);
     }
+    if (B->getOpcode() == BO_EQ || B->getOpcode() == BO_NE) {
+      auto BoolOperand = [&](const Expr *X) -> std::optional<std::string> {
+        X = X->IgnoreParens();
+        if (auto *Cast = dyn_cast<ImplicitCastExpr>(X))
+          if (Cast->getCastKind() == CK_IntegralCast &&
+              Cast->getSubExpr()->getType()->isBooleanType() &&
+              Cast->getType()->isIntegerType())
+            X = Cast->getSubExpr();
+        return condition(X, Env);
+      };
+      auto L = BoolOperand(B->getLHS());
+      if (L) {
+        auto R = BoolOperand(B->getRHS());
+        if (R) {
+          auto X = IR.boolXor(*L, *R);
+          return B->getOpcode() == BO_EQ ? IR.boolNot(X) : X;
+        }
+      }
+    }
     const bool Unsigned = B->getLHS()->getType()->isUnsignedIntegerType();
     const char *Pred = nullptr;
     switch (B->getOpcode()) {
@@ -184,6 +208,9 @@ std::optional<std::string> Lowering::condition(const Expr *E, Scope &Env) {
 std::optional<PointerValue> Lowering::pointerBase(const Expr *E,
                                                   const Scope &Env) {
   E = E->IgnoreParens();
+  if (auto *D = reference(E))
+    if (auto It = Env.Pointers.find(D); It != Env.Pointers.end())
+      return It->second;
   if (auto *B = dyn_cast<BinaryOperator>(E)) {
     if (B->getOpcode() != BO_Add)
       return std::nullopt;
@@ -210,9 +237,6 @@ std::optional<PointerValue> Lowering::pointerBase(const Expr *E,
   if (!Arg)
     return std::nullopt;
   auto F = Args[*Arg].Form;
-  if (auto *D = reference(E))
-    if (auto It = Env.ParamForms.find(D); It != Env.ParamForms.end())
-      F = It->second;
   if (F != Param::Input && F != Param::Buffer)
     return std::nullopt;
   return PointerValue{IR.argValue(*Arg), Args[*Arg].DType, F};
