@@ -9,6 +9,23 @@ static bool checkCleanup(ASTContext &C, const VarDecl *V) {
   return true;
 }
 
+static const IfStmt *continueGuard(const Stmt *S) {
+  auto *If = dyn_cast<IfStmt>(S);
+  if (!If || If->getInit() || If->getElse() || If->isConstexpr() ||
+      If->isConsteval() || If->getConditionVariable())
+    return nullptr;
+  const Stmt *Then = If->getThen();
+  if (auto *B = dyn_cast<CompoundStmt>(Then)) {
+    std::vector<const Stmt *> Inner;
+    for (const Stmt *C : B->body())
+      Inner.push_back(C);
+    if (Inner.size() != 1)
+      return nullptr;
+    Then = Inner.front();
+  }
+  return isa<ContinueStmt>(Then) ? If : nullptr;
+}
+
 bool Lowering::decl(const DeclStmt *D, Scope &Env) {
   for (auto *Item : D->decls()) {
     if (auto *Alias = dyn_cast<TypeAliasDecl>(Item)) {
@@ -155,8 +172,37 @@ bool Lowering::loop(const ForStmt *L, Scope &Env) {
   IR.beginFor(RowMode ? RowStep : 0, ScopeTiles, Start, End);
   if (RowMode)
     RowLoopUsed = true; // Only one row loop per kernel.
-  if (!stmt(L->getBody(), Local))
+  if (RowMode) {
+    if (!stmt(L->getBody(), Local))
+      return false;
+  } else if (auto *Body = dyn_cast<CompoundStmt>(L->getBody())) {
+    Scope BodyScope = Local;
+    unsigned Open = 0;
+    std::vector<const Stmt *> Children;
+    for (const Stmt *Child : Body->body())
+      Children.push_back(Child);
+    for (size_t J = 0; J < Children.size(); ++J) {
+      const Stmt *Child = Children[J];
+      if (auto *If = continueGuard(Child)) {
+        if (J + 1 == Children.size())
+          continue;
+        auto Cond = condition(If->getCond(), BodyScope);
+        if (!Cond)
+          return error(If,
+                       "unsupported continue guard condition: expected "
+                       "a bool parameter, comparison or boolean expression");
+        IR.beginIf(IR.boolNot(*Cond));
+        ++Open;
+        continue;
+      }
+      if (!stmt(Child, BodyScope))
+        return false;
+    }
+    for (unsigned K = 0; K < Open; ++K)
+      IR.endRegion();
+  } else if (!stmt(L->getBody(), Local)) {
     return false;
+  }
   IR.endFor();
   return true;
 }

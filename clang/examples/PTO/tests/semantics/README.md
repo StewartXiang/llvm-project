@@ -42,6 +42,7 @@ PTO_PLUGIN=$PWD/build/lib/PTO.so CLANG=clang++-18 \
 | Pointer offset passed into a helper | `positive/helper_pointer_offset.cpp` | helper receives `pto.addptr` SSA with effective read-only form |
 | Loop bound via constant division | `positive/const_divisor.cpp` | `arith.divsi` allowed only with nonzero constant divisor |
 | Braced entry return guard | `positive/guard_braced.cpp` | single-return block normalized to entry guard |
+| Loop `continue` guard at body top level | `positive/continue_guard.cpp` | `if (cond) continue;` wraps remaining loop body in `scf.if (!cond)` (normal loops only) |
 
 Existing P0/P1 fixtures (`tests/positive`, `tests/negative`, `e2e/`) cover the
 earlier Tile shape/dtype/valid-row/reduction/broadcast semantics.
@@ -67,6 +68,8 @@ earlier Tile shape/dtype/valid-row/reduction/broadcast semantics.
 | Explicit template args making primitive destination const/volatile | `negative/explicit_const_load.cpp`, `negative/explicit_const_store.cpp`, `negative/explicit_volatile.cpp` | rejected by instantiated parameter type check |
 | Division/remainder by a runtime operand inside protected `&&`/`?:` | `negative/protected_div.cpp`, `negative/ternary_div.cpp` | rejected: denominator must be a nonzero constant |
 | Entry guard inside a nested block | `negative/nested_block_guard.cpp` | only top-level entry guard accepted |
+| Nested `continue` inside an inner block/if | `negative/continue_loop.cpp` | only direct loop-body `if (cond) continue;` accepted |
+| Non-void helper or user aggregate | `negative/nonvoid_helper.cpp`, `negative/aggregate.cpp` | rejected by call/declaration checks |
 
 ## Known boundaries
 

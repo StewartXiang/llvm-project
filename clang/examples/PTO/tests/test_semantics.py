@@ -296,6 +296,17 @@ class Semantics(unittest.TestCase):
         self.assertIn("pto.tload", ir)
         self.assertIn("pto.tstore", ir)
 
+    def test_continue_guard(self):
+        ir = self.emit("continue_guard", "arith.cmpi", "arith.andi",
+                       "arith.xori")
+        self.assertEqual(ir.count("scf.if"), 1)
+        self.assertIn("arith.cmpi eq", ir)
+        self.assertIn("arith.andi", ir)
+        self.assertIn("arith.xori", ir)
+        self.assertTrue(any(
+            text.startswith("pto.tload ") and any(k == "if" for k, _ in stack)
+            for text, stack in _regions(ir)))
+
     def test_clang_rejects(self):
         for name, message in [("static_assert_fail", "static assertion failed"),
                               ("auto_by_value", "deleted")]:
@@ -334,6 +345,9 @@ class Semantics(unittest.TestCase):
             ("protected_div", "unsupported condition", "n / d > 0"),
             ("ternary_div", "unsupported scalar declaration", "const long q ="),
             ("nested_block_guard", "unsupported return", "if (n == 0) return;"),
+            ("continue_loop", "unsupported statement", "continue;"),
+            ("nonvoid_helper", "unsupported call", "helper();"),
+            ("aggregate", "unsupported declaration", "Pair p;"),
         ]
         for name, message, anchor in cases:
             with self.subTest(name=name):
