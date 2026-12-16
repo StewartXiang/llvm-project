@@ -1,28 +1,31 @@
-!V = !pto.tile_buf<vec, 1x256xf32>
+!V0 = !pto.tile_buf<vec, 1x256xf32>
+!P0 = !pto.partition_tensor_view<1x256xf32>
 !G = !pto.tensor_view<?x?xf32>
-!P = !pto.partition_tensor_view<1x256xf32>
 module attributes {pto.target_arch = "a5"} {
-  func.func @vector_add(%a: !pto.ptr<f32>, %b: !pto.ptr<f32>, %c: !pto.ptr<f32>, %n: index) attributes {pto.entry, pto.kernel_kind = #pto.kernel_kind<vector>} {
-    %z = arith.constant 0 : index
-    %one = arith.constant 1 : index
-    %rows = arith.constant 1 : index
-    %cols = arith.constant 256 : index
-    %height = arith.muli %n, %rows : index
-    %A = pto.make_tensor_view %a, shape = [%height, %cols], strides = [%cols, %one] : !G
-    %B = pto.make_tensor_view %b, shape = [%height, %cols], strides = [%cols, %one] : !G
-    %C = pto.make_tensor_view %c, shape = [%height, %cols], strides = [%cols, %one] : !G
-    %x = pto.alloc_tile : !V
-    %y = pto.alloc_tile : !V
-    %out = pto.alloc_tile : !V
-    scf.for %i = %z to %n step %one {
-      %off = arith.muli %i, %rows : index
-      %pa = pto.partition_view %A, offsets = [%off, %z], sizes = [%rows, %cols] : !G -> !P
-      pto.tload ins(%pa : !P) outs(%x : !V)
-      %pb = pto.partition_view %B, offsets = [%off, %z], sizes = [%rows, %cols] : !G -> !P
-      pto.tload ins(%pb : !P) outs(%y : !V)
-      pto.tadd ins(%x, %y : !V, !V) outs(%out : !V)
-      %pc = pto.partition_view %C, offsets = [%off, %z], sizes = [%rows, %cols] : !G -> !P
-      pto.tstore ins(%out : !V) outs(%pc : !P)
+  func.func @vector_add(%arg0: !pto.ptr<f32>, %arg1: !pto.ptr<f32>, %arg2: !pto.ptr<f32>, %arg3: index) attributes {pto.entry, pto.kernel_kind = #pto.kernel_kind<vector>} {
+    %v4 = arith.constant 0 : index
+    %v5 = arith.constant 1 : index
+    %v6 = arith.constant 256 : index
+    %v7 = arith.muli %arg3, %v5 : index
+    %v8 = pto.make_tensor_view %arg0, shape = [%v7, %v6], strides = [%v6, %v5] : !G
+    %v11 = arith.muli %arg3, %v5 : index
+    %v12 = pto.make_tensor_view %arg1, shape = [%v11, %v6], strides = [%v6, %v5] : !G
+    %v15 = arith.muli %arg3, %v5 : index
+    %v16 = pto.make_tensor_view %arg2, shape = [%v15, %v6], strides = [%v6, %v5] : !G
+    %t0 = pto.alloc_tile : !V0
+    %t1 = pto.alloc_tile : !V0
+    %t2 = pto.alloc_tile : !V0
+    scf.for %v3 = %v4 to %arg3 step %v5 {
+      %v9 = arith.muli %v3, %v5 : index
+      %v10 = pto.partition_view %v8, offsets = [%v9, %v4], sizes = [%v5, %v6] : !G -> !P0
+      pto.tload ins(%v10 : !P0) outs(%t0 : !V0)
+      %v13 = arith.muli %v3, %v5 : index
+      %v14 = pto.partition_view %v12, offsets = [%v13, %v4], sizes = [%v5, %v6] : !G -> !P0
+      pto.tload ins(%v14 : !P0) outs(%t1 : !V0)
+      pto.tadd ins(%t0, %t1 : !V0, !V0) outs(%t2 : !V0)
+      %v17 = arith.muli %v3, %v5 : index
+      %v18 = pto.partition_view %v16, offsets = [%v17, %v4], sizes = [%v5, %v6] : !G -> !P0
+      pto.tstore ins(%t2 : !V0) outs(%v18 : !P0)
     }
     return
   }

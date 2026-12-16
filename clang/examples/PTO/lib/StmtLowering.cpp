@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#include "Lowering.h"
+
+namespace pto_frontend {
+bool Lowering::decl(const DeclStmt *D, Scope &Env) {
+  for (auto *Item : D->decls()) {
+    if (isa<TypeAliasDecl, StaticAssertDecl>(Item))
+      continue;
+    auto *V = dyn_cast<VarDecl>(Item);
+    if (!V)
+      return error(D, "unsupported declaration");
+    auto T = V->getType();
+    if (V->isConstexpr() && T->isIntegerType() && !T.isVolatileQualified() &&
+        V->getInit() && !V->getInit()->HasSideEffects(C))
+      continue;
+    auto S = tileShape(C, T);
+    auto *Init = dyn_cast_or_null<CXXConstructExpr>(V->getInit());
+    if (!S || T.hasQualifiers() || !V->hasLocalStorage() || !Init ||
+        Init->getNumArgs() || !Init->getConstructor()->isTrivial())
+      return diagnose(C, V->getLocation(),
+                      "unsupported declaration: expected local f32 VecTile");
+    Env.Tiles[V] = IR.allocate(*S);
+  }
+  return true;
+}
+
+bool Lowering::loop(const ForStmt *L, Scope &Env) {
+  auto *Init = dyn_cast_or_null<DeclStmt>(L->getInit());
+  auto *Test = dyn_cast_or_null<BinaryOperator>(L->getCond());
+  auto *Inc = dyn_cast_or_null<UnaryOperator>(L->getInc());
+  auto *I = Init && Init->isSingleDecl()
+                ? dyn_cast<VarDecl>(Init->getSingleDecl())
+                : nullptr;
+  auto *Zero =
+      I && I->getInit()
+          ? dyn_cast<IntegerLiteral>(I->getInit()->IgnoreParenImpCasts())
+          : nullptr;
+  if (!Zero || !Zero->getValue().isZero() || !I->hasLocalStorage() ||
+      !C.hasSameType(I->getType(), C.LongTy) || !Test ||
+      Test->getOpcode() != BO_LT || reference(Test->getLHS()) != I ||
+      argument(Test->getRHS()) != Count || !Inc || !Inc->isIncrementOp() ||
+      reference(Inc->getSubExpr()) != I)
+    return error(L,
+                 "unsupported loop: expected for (long i = 0; i < count; ++i)");
+  // No propagation out of a possibly zero-trip loop. The body must also
+  // be valid on the first iteration, without relying on a prior store.
+  Scope Local = Env;
+  Local.Index = I;
+  IR.beginFor();
+  if (!stmt(L->getBody(), Local))
+    return false;
+  IR.endFor();
+  return true;
+}
+
+bool Lowering::branch(const IfStmt *If, Scope &Env) {
+  if (If->getInit() || If->getConditionVariable() || If->isConsteval())
+    return error(If, "unsupported conditional initializer or consteval branch");
+  if (If->isConstexpr()) {
+    auto Selected = If->getNondiscardedCase(C);
+    if (!Selected)
+      return error(If, "unresolved constexpr condition");
+    return !*Selected || stmt(*Selected, Env);
+  }
+  auto P = argument(If->getCond());
+  if (!P || Args[*P] != Param::Predicate)
+    return error(If, "unsupported condition: expected a bool kernel parameter");
+  Scope Then = Env, Else = Env;
+  IR.beginIf(*P);
+  if (!stmt(If->getThen(), Then))
+    return false;
+  if (If->getElse()) {
+    IR.otherwise();
+    if (!stmt(If->getElse(), Else))
+      return false;
+  }
+  IR.endRegion();
+  Env.merge(Then, Else);
+  return true;
+}
+
+bool Lowering::stmt(const Stmt *S, Scope &Env) {
+  if (auto *Body = dyn_cast<CompoundStmt>(S)) {
+    Scope Local = Env;
+    for (auto *Child : Body->body())
+      if (!stmt(Child, Local))
+        return false;
+    Env.merge(Local, Local);
+    return true;
+  }
+  if (auto *D = dyn_cast<DeclStmt>(S))
+    return decl(D, Env);
+  if (auto *L = dyn_cast<ForStmt>(S))
+    return loop(L, Env);
+  if (auto *If = dyn_cast<IfStmt>(S))
+    return branch(If, Env);
+  if (auto *Call = dyn_cast<CallExpr>(S))
+    return call(Call, Env);
+  if (isa<NullStmt>(S))
+    return true;
+  return error(S, "unsupported statement in PTO kernel");
+}
+} // namespace pto_frontend

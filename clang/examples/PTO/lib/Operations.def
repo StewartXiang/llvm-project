@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// KIND, attribute, qualified C++ name, PTO mnemonic
+PTO_OP(Load, "pto.load", "pto::load", "pto.tload")
+PTO_OP(Store, "pto.store", "pto::store", "pto.tstore")
+PTO_OP(Binary, "pto.add", "pto::add_into", "pto.tadd")
