@@ -32,13 +32,19 @@ std::optional<Param> parameter(ASTContext &C, QualType T) {
 std::optional<TileType> tileShape(ASTContext &C, QualType T) {
   auto *S = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       T->getAsCXXRecordDecl());
-  if (!S ||
-      S->getSpecializedTemplate()->getQualifiedNameAsString() !=
-          "pto::VecTile" ||
-      !S->hasTrivialDestructor() || !S->isEmpty())
+  if (!S || !S->hasTrivialDestructor() || !S->isEmpty())
     return std::nullopt;
   auto A = S->getTemplateArgs().asArray();
-  if (A.size() != 4 || A[0].getKind() != TemplateArgument::Type ||
+  auto Name = S->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (Name == "pto::RowValues" && A.size() == 1 &&
+      A[0].getKind() == TemplateArgument::Integral) {
+    int R = A[0].getAsIntegral().getSExtValue();
+    if (R > 0)
+      return TileType{R, 8, Element::F32, Layout::RowMajor, false, true};
+    return std::nullopt;
+  }
+  if (Name != "pto::VecTile" || A.size() != 4 ||
+      A[0].getKind() != TemplateArgument::Type ||
       A[3].getKind() != TemplateArgument::Integral ||
       !A[3].getAsIntegral().isZero() ||
       A[1].getKind() != TemplateArgument::Integral ||

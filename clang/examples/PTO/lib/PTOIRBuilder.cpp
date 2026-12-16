@@ -31,6 +31,8 @@ unsigned Builder::typeId(TileType S) {
     Aliases += vec(I) + " = !pto.tile_buf<vec, " + to_string(S.Rows) + Suffix;
     if (S.DynamicRows)
       Aliases += ", valid=?x?";
+    if (S.RowScalar)
+      Aliases += ", valid=" + to_string(S.Rows) + "x1";
     if (S.Order == Layout::ColumnMajor)
       Aliases += ", blayout=col_major";
     Aliases += ">\n";
@@ -125,11 +127,9 @@ void Builder::transfer(const char *Op, bool Store, Tile T, unsigned Base) {
   line(std::string(Op) + " ins(" + (Store ? Local : Gm) + ") outs(" +
        (Store ? Gm : Local) + ")");
 }
-void Builder::elementwise(const char *Op, Tile D,
-                          const std::vector<Tile> &Inputs) {
+void Builder::compute(const char *Op, Tile D, const std::vector<Tile> &Inputs) {
   std::string Names, TypeList;
   for (auto T : Inputs) {
-    assert(T.Type == D.Type);
     if (!Names.empty()) {
       Names += ", ";
       TypeList += ", ";

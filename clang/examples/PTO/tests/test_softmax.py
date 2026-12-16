@@ -17,14 +17,19 @@ class Softmax(unittest.TestCase):
 
     def test_softmax(self):
         ir, ops = self.emit(ROOT/'e2e/softmax/softmax.cpp', [
-            'tload', 'trowmax', 'trowexpandsub', 'texp', 'trowsum',
-            'trowexpanddiv', 'tstore'])
-        (_, x), maximum, shift, exp, total, div, store = ops
+            'tload', 'trowmax', 'trowexpand', 'tsub', 'texp', 'trowsum',
+            'trowexpand', 'tdiv', 'tstore'])
+        (_, x), maximum, peak, shift, exp, total, sums, div, store = ops
+        self.assertEqual((len(maximum), len(total)), (3, 3))
+        self.assertEqual(len({x, maximum[1], maximum[2], shift[-1], exp[-1],
+                              total[1], total[2], div[-1], peak[-1], sums[-1]}), 10)
         self.assertEqual(maximum[0], x)
-        self.assertEqual(shift[:2], [x, maximum[-1]])
+        self.assertEqual(peak[0], maximum[-1])
+        self.assertEqual(shift[:2], [x, peak[-1]])
         self.assertEqual(exp[0], shift[-1])
         self.assertEqual(total[0], exp[-1])
-        self.assertEqual(div[:2], [exp[-1], total[-1]])
+        self.assertEqual(sums[0], total[-1])
+        self.assertEqual(div[:2], [exp[-1], sums[-1]])
         self.assertEqual(store[0], div[-1])
         self.assertIn('16x8xf32, valid=16x1', ir)
         Path('softmax.pto').write_text(ir)

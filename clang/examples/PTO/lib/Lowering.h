@@ -28,7 +28,7 @@ struct Scope {
 };
 
 struct Operation {
-  enum Kind { Load, Store, Unary, Binary } Form;
+  enum Kind { Load, Store, Unary, Binary, Reduce, Broadcast } Form;
   unsigned Arity;
   const char *Annotation;
   const char *Name;
@@ -54,7 +54,7 @@ class Lowering {
   bool call(const CallExpr *, Scope &);
   bool helper(const CallExpr *, const FunctionDecl *, Scope &);
   bool transfer(const CallExpr *, const Operation &, Scope &);
-  bool elementwise(const CallExpr *, const Operation &, Scope &);
+  bool compute(const CallExpr *, const Operation &, Scope &);
   bool error(const Stmt *S, llvm::StringRef Msg) {
     return diagnose(C, S->getBeginLoc(), Msg);
   }

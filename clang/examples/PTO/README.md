@@ -1,4 +1,10 @@
-# PTO frontend 0.3.1 — Clang plugin for A5 vector kernels
+# PTO frontend 0.4.0 — Clang plugin for A5 vector kernels
+
+## P1: stable row softmax
+
+See `e2e/softmax/softmax.cpp`. A single worker processes `blocks` full 16×64 f32 tiles; one entire softmax row fits inside the tile. `RowValues<R>` holds one local f32 scalar per row (physical R×8, valid R×1). `row_max` and `row_sum` allocate explicit scratch. `row_sub` and `row_div` expand column zero with `pto.trowexpand` before `tsub` and `tdiv`. Direct block broadcast with the padded reduction output gave incorrect results on the tested 0.79 path. Row operations reject mismatched heights, unsupported element types, direct GM access to RowValues and dynamic-row mode. `mul_into`, `div_into` and `exp_into` also support ordinary same-type tiles.
+
+From a scratch directory run `PTOC=/path/to/install/bin/ptoc DEVICE=0 bash /path/to/e2e/softmax/run.sh` with the CANN and PTOAS environments loaded. Alternatively run `frontend` and `device` separately, transferring `softmax.pto` between them. The device check compares finite inputs with a stable double reference (absolute error and row sum tolerance 1e-5). No partial rows, cross-tile reductions or special NaN/Inf handling are claimed.
 
 The plugin translates a restricted C++20 AST into textual PTO IR. It does not run ordinary host CodeGen. The public API is declaration-only and does not require vendor headers. Use trusted inputs. This is an out-of-tree experiment, not a full C++ compiler or a launch runtime.
 

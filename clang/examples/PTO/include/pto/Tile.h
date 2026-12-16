@@ -11,4 +11,11 @@ struct VecTile {
   VecTile &operator=(const VecTile &) = delete;
 };
 
+// One scalar per row, padded to an A5 f32 vector block in local memory.
+template <int Rows> struct RowValues {
+  static_assert(Rows > 0);
+  RowValues() = default;
+  RowValues(const RowValues &) = delete;
+  RowValues &operator=(const RowValues &) = delete;
+};
 } // namespace pto

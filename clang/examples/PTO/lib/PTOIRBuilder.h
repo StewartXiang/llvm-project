@@ -14,7 +14,10 @@ struct TileType {
   Element DType;
   Layout Order = Layout::RowMajor;
   bool DynamicRows = false;
-  auto key() const { return std::tie(Rows, Cols, DType, Order, DynamicRows); }
+  bool RowScalar = false;
+  auto key() const {
+    return std::tie(Rows, Cols, DType, Order, DynamicRows, RowScalar);
+  }
   bool operator==(const TileType &S) const { return key() == S.key(); }
   bool operator<(const TileType &S) const { return key() < S.key(); }
 };
@@ -53,7 +56,7 @@ public:
   void otherwise();
   void endRegion();
   void transfer(const char *Op, bool Store, Tile T, unsigned Base);
-  void elementwise(const char *Op, Tile Dst, const std::vector<Tile> &Inputs);
+  void compute(const char *Op, Tile Dst, const std::vector<Tile> &Inputs);
   std::string finish(std::string Name, const std::vector<Param> &Args) const;
 };
 } // namespace pto_frontend

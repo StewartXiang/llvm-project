@@ -37,6 +37,8 @@ bool Lowering::decl(const DeclStmt *D, Scope &Env) {
           C, V->getLocation(),
           "unsupported declaration: expected local row-major f32/f16 VecTile");
     if (RowMode) {
+      if (S->RowScalar)
+        return error(D, "row reductions require full tiles");
       if (Env.Index || !Stack.empty() || RowLoopUsed ||
           (RowStep && RowStep != S->Rows))
         return error(

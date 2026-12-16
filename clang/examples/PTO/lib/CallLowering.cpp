@@ -19,7 +19,10 @@ const Operation *resolve(const FunctionDecl *F) {
   static_assert(
       [] {
         for (const auto &Op : Ops)
-          if (Op.Arity != (Op.Form == Operation::Unary ? 2u : 3u))
+          if (Op.Arity !=
+              ((Op.Form == Operation::Unary || Op.Form == Operation::Reduce)
+                   ? 2u
+                   : 3u))
             return false;
         return true;
       }(),
@@ -52,7 +55,9 @@ bool Lowering::call(const CallExpr *E, Scope &Env) {
     return transfer(E, *Op, Env);
   case Operation::Unary:
   case Operation::Binary:
-    return elementwise(E, *Op, Env);
+  case Operation::Reduce:
+  case Operation::Broadcast:
+    return compute(E, *Op, Env);
   }
   return error(E, "unsupported operation");
 }
@@ -68,6 +73,8 @@ bool Lowering::transfer(const CallExpr *E, const Operation &Op, Scope &Env) {
        (Store || Args[*Base].Form != Param::Input)))
     return error(
         E, "unsupported transfer: expected tile and compatible GM pointer");
+  if (T->Type.RowScalar)
+    return error(E, "RowValues is local reduction storage only");
   if (Args[*Base].DType != T->Type.DType)
     return error(E, "GM and tile dtype mismatch");
   if (!Store && !writable_target(E->getArg(0)))
@@ -83,7 +90,7 @@ bool Lowering::transfer(const CallExpr *E, const Operation &Op, Scope &Env) {
   return true;
 }
 
-bool Lowering::elementwise(const CallExpr *E, const Operation &Op, Scope &Env) {
+bool Lowering::compute(const CallExpr *E, const Operation &Op, Scope &Env) {
   auto D = Env.lookup(E->getArg(0));
   if (!D)
     return error(E, "expected tile destination");
@@ -92,13 +99,37 @@ bool Lowering::elementwise(const CallExpr *E, const Operation &Op, Scope &Env) {
   std::vector<Tile> Inputs;
   for (unsigned I = 1; I < Op.Arity; ++I) {
     auto T = Env.lookup(E->getArg(I));
-    if (!T || !(D->Type == T->Type))
+    if (!T)
+      return error(E, "expected tile input");
+    const bool Reduce = Op.Form == Operation::Reduce;
+    const bool Broadcast = Op.Form == Operation::Broadcast;
+    if (D->Type.RowScalar != Reduce ||
+        T->Type.RowScalar != (Broadcast && I == 2))
+      return error(E, "incorrect RowValues operand role");
+    if (Reduce || Broadcast) {
+      if (T->Type.Rows != D->Type.Rows)
+        return error(E, "row count mismatch");
+      if (T->Type.DType != Element::F32 || D->Type.DType != Element::F32)
+        return error(E, "row operations require f32");
+    }
+    if (!Reduce && !(Broadcast && I == 2) && !(D->Type == T->Type))
       return error(E, "expected matching tile types");
     if (!Env.Initialized.count(T->Id))
       return error(E, "uninitialized tile in elementwise operation");
     Inputs.push_back(*T);
   }
-  IR.elementwise(Op.Mnemonic, *D, Inputs);
+  // PTOAS 0.79 A5 TileLib expects an explicit scratch operand for row
+  // reductions. This is workspace, not another initialized source.
+  if (Op.Form == Operation::Reduce)
+    Inputs.push_back(IR.allocate(Inputs.front().Type));
+  // Reduction writes only column zero. Expand that scalar explicitly: a
+  // block broadcast would also consume uninitialized padding lanes on A5.
+  if (Op.Form == Operation::Broadcast) {
+    Tile Expanded = IR.allocate(D->Type);
+    IR.compute("pto.trowexpand", Expanded, {Inputs.back()});
+    Inputs.back() = Expanded;
+  }
+  IR.compute(Op.Mnemonic, *D, Inputs);
   Env.Initialized.insert(D->Id);
   return true;
 }

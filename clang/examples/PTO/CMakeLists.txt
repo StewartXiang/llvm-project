@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(PTOFrontend VERSION 0.3.1 LANGUAGES CXX)
+project(PTOFrontend VERSION 0.4.0 LANGUAGES CXX)
 include(CTest)
 find_program(LLVM_CONFIG NAMES llvm-config-18 llvm-config REQUIRED)
 execute_process(COMMAND ${LLVM_CONFIG} --includedir OUTPUT_VARIABLE LLVM_INCLUDE OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
