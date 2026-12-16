@@ -2,5 +2,21 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 set -eu
 prefix=$(cd -- "$(dirname -- "$0")/.." && pwd)
-exec "${CLANG:-clang++-18}" -std=c++20 -fsyntax-only -I"$prefix/include" \
+expected='@PTO_VERSION_TRIPLE@'
+clang=${CLANG:-clang++-${expected%%.*}}
+if [[ -z ${CLANG:-} ]] && ! command -v "$clang" >/dev/null; then
+  clang=clang++
+fi
+
+# Never probe the host by loading the plugin: an ABI mismatch can crash Clang.
+if ! version=$("$clang" --version); then
+  echo "ptoc: cannot query $clang; set CLANG to Clang $expected" >&2
+  exit 1
+fi
+if [[ ! $version =~ clang[[:space:]]version[[:space:]]([0-9]+\.[0-9]+\.[0-9]+) ]] ||
+   [[ ${BASH_REMATCH[1]} != "$expected" ]]; then
+  echo "ptoc: expected Clang $expected; $clang reported: ${version%%$'\n'*}" >&2
+  exit 1
+fi
+exec "$clang" -std=c++20 -fsyntax-only -I"$prefix/include" \
   -Xclang -load -Xclang "$prefix/lib/PTO.so" -Xclang -plugin -Xclang emit-pto "$@"

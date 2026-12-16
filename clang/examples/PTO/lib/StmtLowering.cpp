@@ -2,13 +2,28 @@
 #include "Lowering.h"
 
 namespace pto_frontend {
+static bool checkCleanup(ASTContext &C, const VarDecl *V) {
+  if (auto *A = V->getAttr<CleanupAttr>())
+    return diagnose(C, A->getLocation(), "unsupported cleanup attribute");
+  return true;
+}
+
 bool Lowering::decl(const DeclStmt *D, Scope &Env) {
   for (auto *Item : D->decls()) {
-    if (isa<TypeAliasDecl, StaticAssertDecl>(Item))
+    if (auto *Alias = dyn_cast<TypeAliasDecl>(Item)) {
+      // Even a pointer-to-VLA alias can evaluate a bound at runtime.
+      if (Alias->getUnderlyingType()->isVariablyModifiedType())
+        return diagnose(C, Alias->getLocation(),
+                        "unsupported variably modified type alias");
+      continue;
+    }
+    if (isa<StaticAssertDecl>(Item))
       continue;
     auto *V = dyn_cast<VarDecl>(Item);
     if (!V)
       return error(D, "unsupported declaration");
+    if (!checkCleanup(C, V))
+      return false;
     auto T = V->getType();
     if (V->isConstexpr() && T->isIntegerType() && !T.isVolatileQualified() &&
         V->getInit() && !V->getInit()->HasSideEffects(C))
@@ -31,6 +46,8 @@ bool Lowering::loop(const ForStmt *L, Scope &Env) {
   auto *I = Init && Init->isSingleDecl()
                 ? dyn_cast<VarDecl>(Init->getSingleDecl())
                 : nullptr;
+  if (I && !checkCleanup(C, I))
+    return false;
   auto *Zero =
       I && I->getInit()
           ? dyn_cast<IntegerLiteral>(I->getInit()->IgnoreParenImpCasts())
