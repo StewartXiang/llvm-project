@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "Lowering.h"
+#include <algorithm>
 
 namespace pto_frontend {
 static bool checkCleanup(ASTContext &C, const VarDecl *V) {
@@ -36,7 +37,7 @@ bool Lowering::decl(const DeclStmt *D, Scope &Env) {
           C, V->getLocation(),
           "unsupported declaration: expected local row-major f32/f16 VecTile");
     if (RowMode) {
-      if (Env.Index || !Stack.empty() || RowStep < 0 ||
+      if (Env.Index || !Stack.empty() || RowLoopUsed ||
           (RowStep && RowStep != S->Rows))
         return error(
             D, "row mode requires same-height tiles declared before the loop");
@@ -73,7 +74,7 @@ bool Lowering::loop(const ForStmt *L, Scope &Env) {
     auto *Step =
         Add ? dyn_cast<IntegerLiteral>(Add->getRHS()->IgnoreParenImpCasts())
             : nullptr;
-    if (Env.Index || RowStep <= 0 || !Step ||
+    if (Env.Index || RowLoopUsed || RowStep <= 0 || !Step ||
         Add->getOpcode() != BO_AddAssign || reference(Add->getLHS()) != I ||
         Step->getValue() != static_cast<unsigned>(RowStep))
       return error(L, "unsupported row loop step: expected row += tile height");
@@ -83,9 +84,16 @@ bool Lowering::loop(const ForStmt *L, Scope &Env) {
   // be valid on the first iteration, without relying on a prior store.
   Scope Local = Env;
   Local.Index = I;
-  IR.beginFor(RowMode ? RowStep : 0);
+  std::vector<Tile> ScopeTiles;
+  if (RowMode) {
+    for (const auto &Entry : Env.Tiles)
+      ScopeTiles.push_back(Entry.second);
+    std::sort(ScopeTiles.begin(), ScopeTiles.end(),
+              [](Tile A, Tile B) { return A.Id < B.Id; });
+  }
+  IR.beginFor(RowMode ? RowStep : 0, ScopeTiles);
   if (RowMode)
-    RowStep = -1; // Only one row loop; no cross-loop active extents.
+    RowLoopUsed = true; // Only one row loop per kernel.
   if (!stmt(L->getBody(), Local))
     return false;
   IR.endFor();
@@ -101,7 +109,15 @@ bool Lowering::branch(const IfStmt *If, Scope &Env) {
     auto Selected = If->getNondiscardedCase(C);
     if (!Selected)
       return error(If, "unresolved constexpr condition");
-    return !*Selected || stmt(*Selected, Env);
+    if (!*Selected)
+      return true;
+    Scope Local = Env;
+    int SavedStep = RowStep;
+    bool Ok = stmt(*Selected, Local);
+    RowStep = SavedStep;
+    if (Ok)
+      Env.merge(Local, Local);
+    return Ok;
   }
   auto P = argument(If->getCond());
   if (!P || Args[*P].Form != Param::Predicate)
@@ -122,10 +138,12 @@ bool Lowering::branch(const IfStmt *If, Scope &Env) {
 
 bool Lowering::stmt(const Stmt *S, Scope &Env) {
   if (auto *Body = dyn_cast<CompoundStmt>(S)) {
+    int SavedStep = RowStep;
     Scope Local = Env;
     for (auto *Child : Body->body())
       if (!stmt(Child, Local))
         return false;
+    RowStep = SavedStep;
     Env.merge(Local, Local);
     return true;
   }

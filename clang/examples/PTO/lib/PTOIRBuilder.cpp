@@ -47,13 +47,12 @@ Tile Builder::allocate(TileType S) {
   Tile T{Next++, S};
   if (S.DynamicRows) {
     // Materialize per iteration: the active height is defined inside the loop.
-    DynamicTiles.push_back(T);
     return T;
   }
   line(name(T) + " = pto.alloc_tile : " + vec(typeId(S)));
   return T;
 }
-void Builder::beginFor(int Step) {
+void Builder::beginFor(int Step, const std::vector<Tile> &ScopeTiles) {
   Loops.push_back(fresh());
   auto Zero = constant(0), Stride = constant(Step ? Step : 1);
   line("scf.for " + Loops.back() + " = " + Zero + " to " + arg(Count) +
@@ -66,10 +65,12 @@ void Builder::beginFor(int Step) {
          " : index");
     line(ValidRows + " = arith.minui " + Remaining + ", " + Stride +
          " : index");
-    for (auto T : DynamicTiles)
+    for (auto T : ScopeTiles) {
+      assert(T.Type.DynamicRows);
       line(name(T) + " = pto.alloc_tile valid_row = " + ValidRows +
            " valid_col = " + constant(T.Type.Cols) + " : " +
            vec(typeId(T.Type)));
+    }
   }
 }
 void Builder::endFor() {

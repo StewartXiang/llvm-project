@@ -6,9 +6,7 @@ mode=${1:-all}
 case "$mode" in all|frontend|device) ;; *) echo 'usage: run.sh [all|frontend|device]' >&2; exit 2;; esac
 if [[ $mode != device ]]; then
   "${PTOC:-ptoc}" "$src/residual.cpp" > residual.pto
-  for op in tload tadd tsub tstore; do
-    grep -q "pto\.$op " residual.pto
-  done
+  python3 "$src/check_ir.py" residual.pto
 fi
 if [[ $mode == frontend ]]; then exit 0; fi
 : "${ASCEND_HOME_PATH:?source the CANN environment}"

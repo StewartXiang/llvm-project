@@ -33,7 +33,6 @@ class Builder {
   std::string Aliases, Prologue, Body;
   std::map<TileType, unsigned> Types;
   std::set<Element> Globals;
-  std::vector<Tile> DynamicTiles;
   std::string ValidRows;
   std::map<std::pair<unsigned, unsigned>, std::string> Views;
   std::map<int, std::string> Constants;
@@ -48,7 +47,7 @@ class Builder {
 public:
   explicit Builder(unsigned Count) : Count(Count) {}
   Tile allocate(TileType S);
-  void beginFor(int Step);
+  void beginFor(int Step, const std::vector<Tile> &ScopeTiles);
   void endFor();
   void beginIf(unsigned Predicate);
   void otherwise();

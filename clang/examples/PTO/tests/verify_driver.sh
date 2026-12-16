@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 set -euo pipefail
-cmake=$1 build=$2 host=$3 expected=$4 config=${5:-}
+cmake=$1 build=$2 host=$3 expected=$4 config=${5:-} cpack=${6:-}
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 prefix="$tmp/installed frontend"
@@ -35,3 +35,14 @@ reject() {
 CLANG="$fake" FAKE_VERSION="${expected%.*}.$((${expected##*.} + 1))" reject
 CLANG='' PATH="$tmp:$PATH" FAKE_VERSION="$((${expected%%.*} + 1)).0.0" reject
 CLANG="$fake" FAKE_VERSION=unknown reject
+
+# Build and unpack the actual archive, not just cmake --install.
+package="$tmp/package"
+mkdir "$package"
+(cd "$build" && "$cpack" --config CPackConfig.cmake >/dev/null)
+archive=$(ls "$build"/pto-frontend-*.tar.gz | head -n 1)
+tar xzf "$archive" -C "$package"
+test -x "$package/bin/ptoc"
+test -f "$package/lib/PTO.so"
+CLANG="$host" "$package/bin/ptoc" "$package/share/pto/vector.cpp" > "$tmp/package.pto"
+diff -u "$package/share/pto/expected.pto" "$tmp/package.pto"

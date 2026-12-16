@@ -1,10 +1,10 @@
-# PTO frontend 0.3 — Clang plugin for A5 vector kernels
+# PTO frontend 0.3.1 — Clang plugin for A5 vector kernels
 
 The plugin translates a restricted C++20 AST into textual PTO IR. It does not run ordinary host CodeGen. The public API is declaration-only and does not require vendor headers. Use trusted inputs. This is an out-of-tree experiment, not a full C++ compiler or a launch runtime.
 
 ## Install or use the binary package
 
-Linux x86-64, tested with Ubuntu Clang 18.1.3. Match the plugin and Clang **build/ABI**, not just the language version. The TGZ contains `bin/ptoc`, `lib/PTO.so`, `include/` and `share/pto/` examples; extract it and set `prefix` to the extracted directory. The launcher resolves paths relative to itself and writes IR to stdout.
+Linux x86-64, tested with Ubuntu Clang 18.1.3. Match the plugin and Clang **build/ABI**, not just the language version. The TGZ is a flat prefix tree containing `bin/ptoc`, `lib/PTO.so`, `include/` and `share/pto/` examples; extract it into an empty directory and set `prefix` to that directory. The launcher resolves paths relative to itself and writes IR to stdout. CTest builds and unpacks the real archive to check this layout.
 
 ```sh
 export CLANG=clang++-18
@@ -28,6 +28,7 @@ cmake --build build --target package
 ```
 
 For separately unpacked Clang headers pass `-DCLANG_INCLUDE=/path/to/include`. For direct use: `clang++-18 -std=c++20 -fsyntax-only -Iinclude -Xclang -load -Xclang ./build/PTO.so -Xclang -plugin -Xclang emit-pto vector.cpp`.
+The configure step rejects a `CMAKE_CXX_COMPILER` that is not Clang with the same numeric version as `LLVM_CONFIG` and the Clang headers. Build with `-DCMAKE_CXX_COMPILER=clang++-18`.
 
 ## Interface and limits
 

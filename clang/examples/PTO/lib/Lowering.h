@@ -43,6 +43,7 @@ class Lowering {
   unsigned Count;
   bool RowMode;
   int RowStep = 0;
+  bool RowLoopUsed = false;
   Builder IR;
   std::vector<const FunctionDecl *> Stack;
   bool HasStore = false;

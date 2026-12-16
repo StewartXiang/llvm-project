@@ -20,3 +20,12 @@ The five R1/R2 negative fixtures all returned success against 0.2.0, reproducing
 - R5/R7: `arithmetic.cpp` checks the dependency from unary negation to binary subtraction and device results. Unexpected operations fail the test allowlist. This is a subset checker, not an MLIR parser.
 - R6: `tests/verify_driver.sh` exercises installation and mismatched hosts before plugin loading. Numeric version equality is necessary but not sufficient for ABI compatibility.
 - Clang 18.1.3: 37 unittest methods and the separate CTest driver suite passed. PTOAS 0.79: 18 positive inputs × two text outputs. CANN 9.2.2 / Ascend 950PR: 38 VPTO checks across 10 fixtures, including the 27 original cases. No performance or out-of-bounds read claim.
+
+## Second review (v0.3.1)
+
+- Packaging: the archive now uses an explicit `/` staging prefix with no top-level directory, matching the README `prefix` instructions. The driver test builds, unpacks and runs the actual TGZ.
+- Build identity: configure checks that `CMAKE_CXX_COMPILER` is Clang with the exact LLVM triple, not only the host executable and headers.
+- End-to-end frontend evidence: `e2e/check_ir.py` and `tests/test_e2e.py` validate the residual dataflow, row offset, valid-row computation and three-input arithmetic instead of grepping four mnemonics.
+- Read-only references: a `const V&` helper parameter used as a primitive destination is rejected (it previously could write through the template-deduced `const T`); read-only forwarding and `const long/bool/pointers` parameters are accepted.
+- Row-mode scope: block-local and constexpr-local tile declarations no longer leak their height or allocations into the loop. Dynamic allocations come from the live loop scope, sorted by declaration id (deterministic IR). Only one row loop per kernel remains allowed.
+- Build tree `bin/ptoc` now resolves `build/lib/PTO.so` and `build/include`; before, it only worked after install. The `test_e2e`/`test_review2` additions raise the frontend suite to 42 unittest methods.

@@ -31,6 +31,11 @@ const Operation *resolve(const FunctionDecl *F) {
   return nullptr;
 }
 
+static bool writable_target(const Expr *E) {
+  auto *P = dyn_cast_or_null<ParmVarDecl>(reference(E));
+  return !P || !P->getType().getNonReferenceType().isConstQualified();
+}
+
 bool Lowering::call(const CallExpr *E, Scope &Env) {
   auto *F = E->getDirectCallee();
   if (!F || isa<CXXMethodDecl>(F) || F->isVariadic() ||
@@ -65,6 +70,8 @@ bool Lowering::transfer(const CallExpr *E, const Operation &Op, Scope &Env) {
         E, "unsupported transfer: expected tile and compatible GM pointer");
   if (Args[*Base].DType != T->Type.DType)
     return error(E, "GM and tile dtype mismatch");
+  if (!Store && !writable_target(E->getArg(0)))
+    return error(E, "cannot load into a const tile reference");
   if (Store) {
     if (!Env.Initialized.count(T->Id))
       return error(E, "uninitialized tile in store");
@@ -80,6 +87,8 @@ bool Lowering::elementwise(const CallExpr *E, const Operation &Op, Scope &Env) {
   auto D = Env.lookup(E->getArg(0));
   if (!D)
     return error(E, "expected tile destination");
+  if (!writable_target(E->getArg(0)))
+    return error(E, "cannot write through a const tile destination");
   std::vector<Tile> Inputs;
   for (unsigned I = 1; I < Op.Arity; ++I) {
     auto T = Env.lookup(E->getArg(I));

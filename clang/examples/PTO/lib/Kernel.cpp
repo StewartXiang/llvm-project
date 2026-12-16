@@ -11,15 +11,15 @@ bool diagnose(ASTContext &C, SourceLocation Loc, llvm::StringRef Message) {
 }
 
 std::optional<Param> parameter(ASTContext &C, QualType T) {
-  if (C.hasSameType(T, C.LongTy))
+  if (C.hasSameUnqualifiedType(T, C.LongTy))
     return Param{Param::Count};
-  if (C.hasSameType(T, C.BoolTy))
+  if (C.hasSameUnqualifiedType(T, C.BoolTy))
     return Param{Param::Predicate};
   for (Element E : {Element::F32, Element::F16}) {
     QualType Scalar = E == Element::F32 ? C.FloatTy : C.Float16Ty;
-    if (C.hasSameType(T, C.getPointerType(Scalar)))
+    if (C.hasSameUnqualifiedType(T, C.getPointerType(Scalar)))
       return Param{Param::Buffer, E};
-    if (C.hasSameType(T, C.getPointerType(Scalar.withConst())))
+    if (C.hasSameUnqualifiedType(T, C.getPointerType(Scalar.withConst())))
       return Param{Param::Input, E};
   }
   return std::nullopt;
