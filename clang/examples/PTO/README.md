@@ -1,4 +1,18 @@
-# PTO frontend 0.4.0 — Clang plugin for A5 vector kernels
+# PTO frontend 0.4.1 — Clang plugin for A5 vector kernels
+
+## 0.4.1: multi-semantic coverage and scalar/control-flow mechanisms
+
+See `tests/semantics/README.md` for the 54 fixtures and 75-test frontend suite.
+Added since 0.4.0: scalar comparisons (signed/unsigned), `!`/`&&`/`||`, bool
+equality, entry return guards, loop continue guards, scalar aliases and computed
+expressions, `auto&`/`const auto&` tile aliases, helper pointer/scalar/bool/index
+arguments (with const narrowing), constant pointer offsets, additional `long`
+scalar kernel parameters, general `for (start; i < end; ++i)` bounds, and pure
+scalar ternary `arith.select`. Unsupported constructs are tested fail-closed
+(including explicit const/volatile template destinations and protected division
+by runtime or `-1` operands). A5 PTOAS/device verification of the newest
+fixtures is pending host availability; see `ISSUE199-FINAL.md` and
+`tests/semantics/README.md`.
 
 ## P1: stable row softmax
 
@@ -38,11 +52,11 @@ The configure step rejects a `CMAKE_CXX_COMPILER` that is not Clang with the sam
 
 ## Interface and limits
 
-* One top-level `[[clang::annotate("pto::kernel")]]` void definition, ASCII identifier. Arguments in declaration order: float or `_Float16` pointers (`const` for inputs), exactly one nonnegative LP64 `long` extent and optional boolean predicates. One worker; contiguous non-overlapping buffers, sufficient capacity, no index overflow. Use the supplied declarations, not user redefinitions of primitives.
+* One top-level `[[clang::annotate("pto::kernel")]]` void definition, ASCII identifier. Arguments in declaration order: float or `_Float16` pointers (`const` for inputs), at least one nonnegative LP64 `long` extent (the first `long` is the tensor extent; additional `long`s are scalar indices) and optional boolean predicates. One worker; contiguous non-overlapping buffers, sufficient capacity, no index overflow. Use the supplied declarations, not user redefinitions of primitives.
 * `VecTile<T,R,C>` is a storage handle, not a CPU array. By default, `load(t, base, i)` / `store(base,t,i)` use the current block index: block i starts at row `i*R` in `[blocks*R,C]`. GM and tile dtype must agree. `neg_into(out,x)`, `add_into(out,x,y)` and `sub_into(out,x,y)` require matching types. The kernel must contain a store.
 * Optional `[[clang::annotate("pto::rows")]]` on the kernel changes the extent to the logical row count H and the transfer index to a row offset. Declare all same-height handles before one `for(long row=0;row<H;row+=16)` loop (literal step must equal R). Each iteration binds new local storage handles with `min(H-row,R)` valid rows. No cross-iteration state, partial columns or runtime branches outside the row loop. See `tests/positive/tail.cpp`.
-* Supported statements: local default-constructed tiles, aliases, simple integer constexpr declarations, static assertions, compound blocks, `if constexpr`, bool-parameter `if/else`, and `for(long i=0;i<count;++i)`. Visible void helpers take tile lvalue references and are expanded at the call site, up to 32 levels; recursion is rejected. Both paths must initialize a tile before a subsequent read. A loop might have zero iterations, so its writes do not establish initialization outside it.
-* Unsupported: arbitrary expressions, cleanup attributes, variably modified types, non-row-major layouts, manual addresses, general C++ objects, by-value tile returns, other dtypes and matrix operations. Target-specific shape, alignment, alias and hardware constraints still apply. PTOAS acceptance does not imply numerical correctness or performance.
+* Supported statements: local default-constructed tiles, aliases and scalar aliases/computed expressions, simple integer `constexpr` declarations, `static_assert`, compound blocks, `if constexpr`, runtime `if/else` with bool/comparison/logical conditions, top-level entry return guards, normal-loop top-level `if (cond) continue;` guards, pure scalar `?:`, and `for(long i=start; i<end; ++i)` (row mode keeps `row=0; row<height; row+=R`). Visible void helpers take tile references plus pointer/scalar/bool/index arguments and are expanded at the call site, up to 32 levels; recursion is rejected. Both paths must initialize a tile before a subsequent read. A loop might have zero iterations, so its writes do not establish initialization outside it.
+* Unsupported (diagnosed): cleanup attributes, variably modified types, non-row-major layouts, manual addresses, general C++ objects/aggregates, arrays/multi-buffers, member methods, while/break/nested continue, exceptions/throw/new, explicit const/volatile primitive destinations, nested returns, runtime pointer offsets, division by runtime/`-1` values in scalar expressions, and arbitrary casts. Target-specific shape, alignment, alias and hardware constraints still apply. PTOAS acceptance does not imply numerical correctness or performance.
 
 ## Where to extend
 
@@ -60,6 +74,11 @@ To add a same-type elementwise primitive, add fixtures, declare the annotated in
 ## Tests
 
 CTest runs `tests/test_frontend.py` on separate positive and negative C++ sources. Positive outputs are saved as `build/<stem>.pto`. The test follows data flow, types and regions instead of pinning SSA names. Negative cases require failure, a source diagnostic and no partial IR.
+
+Run the multi-semantic suite separately with
+`PTO_PLUGIN=$PWD/build/lib/PTO.so CLANG=clang++-18 python3 -m unittest discover -s tests -p test_semantics.py -v`.
+`tests/semantics/run_a5.sh <outdir>` generates all positive semantic fixtures and,
+when `ptoas` is on PATH, compiles each through both A5 backends.
 
 For host-side checks on **all** positive fixtures with PTOAS 0.79:
 
