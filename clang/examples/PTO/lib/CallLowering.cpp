@@ -34,9 +34,11 @@ const Operation *resolve(const FunctionDecl *F) {
   return nullptr;
 }
 
-static bool writable_target(const Expr *E) {
-  auto *P = dyn_cast_or_null<ParmVarDecl>(reference(E));
-  return !P || !P->getType().getNonReferenceType().isConstQualified();
+static bool writable_target(const Expr *E, const Scope &Env) {
+  const ValueDecl *D = reference(E);
+  if (auto *P = dyn_cast_or_null<ParmVarDecl>(D))
+    return !P->getType().getNonReferenceType().isConstQualified();
+  return !D || !Env.ReadOnly.count(D);
 }
 
 bool Lowering::call(const CallExpr *E, Scope &Env) {
@@ -67,17 +69,16 @@ bool Lowering::transfer(const CallExpr *E, const Operation &Op, Scope &Env) {
   if (!Env.Index || reference(E->getArg(2)) != Env.Index)
     return error(E, "unsupported block index: use the current loop variable");
   auto T = Env.lookup(E->getArg(Store ? 1 : 0));
-  auto Base = argument(E->getArg(Store ? 0 : 1));
+  auto Base = pointerBase(E->getArg(Store ? 0 : 1), Env);
   if (!T || !Base ||
-      (Args[*Base].Form != Param::Buffer &&
-       (Store || Args[*Base].Form != Param::Input)))
+      (Base->Form != Param::Buffer && (Store || Base->Form != Param::Input)))
     return error(
         E, "unsupported transfer: expected tile and compatible GM pointer");
   if (T->Type.RowScalar)
     return error(E, "RowValues is local reduction storage only");
-  if (Args[*Base].DType != T->Type.DType)
+  if (Base->DType != T->Type.DType)
     return error(E, "GM and tile dtype mismatch");
-  if (!Store && !writable_target(E->getArg(0)))
+  if (!Store && !writable_target(E->getArg(0), Env))
     return error(E, "cannot load into a const tile reference");
   if (Store) {
     if (!Env.Initialized.count(T->Id))
@@ -86,7 +87,7 @@ bool Lowering::transfer(const CallExpr *E, const Operation &Op, Scope &Env) {
   } else {
     Env.Initialized.insert(T->Id);
   }
-  IR.transfer(Op.Mnemonic, Store, *T, *Base);
+  IR.transfer(Op.Mnemonic, Store, *T, Base->SSA);
   return true;
 }
 
@@ -94,7 +95,7 @@ bool Lowering::compute(const CallExpr *E, const Operation &Op, Scope &Env) {
   auto D = Env.lookup(E->getArg(0));
   if (!D)
     return error(E, "expected tile destination");
-  if (!writable_target(E->getArg(0)))
+  if (!writable_target(E->getArg(0), Env))
     return error(E, "cannot write through a const tile destination");
   std::vector<Tile> Inputs;
   for (unsigned I = 1; I < Op.Arity; ++I) {
@@ -149,12 +150,59 @@ bool Lowering::helper(const CallExpr *E, const FunctionDecl *F, Scope &Env) {
   Local.Initialized = Env.Initialized;
   for (unsigned I = 0; I < E->getNumArgs(); ++I) {
     auto *P = Def->getParamDecl(I);
-    auto T = Env.lookup(E->getArg(I));
-    if (!T || !P->getType()->isLValueReferenceType() ||
-        P->getType().getNonReferenceType().isVolatileQualified())
-      return error(
-          E, "unsupported call: helper arguments must be tile references");
-    Local.Tiles[P] = *T;
+    const Expr *A = E->getArg(I);
+    if (auto T = Env.lookup(A)) {
+      if (!P->getType()->isLValueReferenceType() ||
+          P->getType().getNonReferenceType().isVolatileQualified())
+        return error(E, "unsupported helper argument: tile requires a "
+                        "non-volatile reference parameter");
+      Local.Tiles[P] = *T;
+      continue;
+    }
+    if (Env.Index && reference(A) == Env.Index) {
+      QualType PT = P->getType();
+      if (PT.isVolatileQualified() || PT->isReferenceType() ||
+          !C.hasSameType(PT.getUnqualifiedType(), C.LongTy))
+        return error(E, "unsupported helper argument: loop index requires a "
+                        "long value parameter");
+      Local.Index = P;
+      continue;
+    }
+    auto Kind = parameter(C, P->getType());
+    if (!Kind)
+      return error(E, "unsupported helper argument: parameter type is "
+                      "unsupported");
+    if (Kind->Form == Param::Count || Kind->Form == Param::Scalar) {
+      auto V = indexValue(A, Env);
+      if (!V)
+        return error(E, "unsupported helper argument: expected a long scalar "
+                        "expression");
+      Local.IndexValues[P] = *V;
+      continue;
+    }
+    if (Kind->Form == Param::Predicate) {
+      auto V = condition(A, Env);
+      if (!V)
+        return error(E, "unsupported helper argument: expected a bool "
+                        "expression");
+      Local.BoolValues[P] = *V;
+      continue;
+    }
+    auto Arg = argument(A, Env);
+    if (!Arg)
+      return error(E, "unsupported helper argument: expected a pointer "
+                      "argument");
+    auto AF = Args[*Arg].Form;
+    if (AF != Param::Buffer && AF != Param::Input)
+      return error(E, "unsupported helper argument: expected a pointer "
+                      "argument");
+    if (Kind->DType != Args[*Arg].DType ||
+        !(Kind->Form == AF ||
+          (Kind->Form == Param::Input && AF == Param::Buffer)))
+      return error(E, "unsupported helper argument: pointer parameter does "
+                      "not match the caller argument");
+    Local.ArgAliases[P] = *Arg;
+    Local.ParamForms[P] = Kind->Form;
   }
   Stack.push_back(Def);
   bool OK = stmt(Body, Local);

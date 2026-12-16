@@ -76,13 +76,14 @@ void lowerKernel(ASTContext &C, const FunctionDecl *K) {
   std::optional<unsigned> Count;
   for (auto *P : K->parameters()) {
     auto Kind = parameter(C, P->getType());
-    if (!Kind || (Kind->Form == Param::Count && Count)) {
+    if (!Kind) {
       diagnose(C, P->getLocation(),
                "unsupported parameter: use float/_Float16 pointers, bool and "
-               "one long "
-               "block count");
+               "at least one long extent");
       return;
     }
+    if (Kind->Form == Param::Count && Count)
+      Kind->Form = Param::Scalar;
     if (Kind->Form == Param::Count)
       Count = Args.size();
     Args.push_back(*Kind);
@@ -96,8 +97,64 @@ void lowerKernel(ASTContext &C, const FunctionDecl *K) {
 
 void Lowering::run() {
   Scope Env;
-  if (!stmt(Kernel.getBody(), Env))
+  const auto *Body = dyn_cast<CompoundStmt>(Kernel.getBody());
+  if (!Body) {
+    diagnose(C, Kernel.getLocation(), "unsupported kernel body");
     return;
+  }
+  Scope Local = Env;
+  unsigned Open = 0;
+  std::vector<const Stmt *> Children;
+  for (const Stmt *S : Body->body())
+    Children.push_back(S);
+  for (unsigned I = 0; I < Children.size(); ++I) {
+    const Stmt *Child = Children[I];
+    if (auto *If = dyn_cast<IfStmt>(Child)) {
+      if (!If->getInit() && !If->getElse() && !If->isConstexpr() &&
+          !If->isConsteval() && !If->getConditionVariable()) {
+        const Stmt *Then = If->getThen();
+        if (auto *B = dyn_cast<CompoundStmt>(Then)) {
+          std::vector<const Stmt *> Inner;
+          for (const Stmt *S : B->body())
+            Inner.push_back(S);
+          if (Inner.size() == 1)
+            Then = Inner.front();
+        }
+        if (auto *R = dyn_cast<ReturnStmt>(Then)) {
+          if (!R->getRetValue()) {
+            if (RowMode && !Local.Index) {
+              error(If, "row mode only supports runtime branches inside the "
+                        "loop");
+              return;
+            }
+            auto Cond = condition(If->getCond(), Local);
+            if (!Cond) {
+              error(If,
+                    "unsupported entry guard condition: use a bool parameter, "
+                    "comparison or boolean expression");
+              return;
+            }
+            IR.beginIf(IR.boolNot(*Cond));
+            ++Open;
+            continue;
+          }
+        }
+      }
+    }
+    if (auto *R = dyn_cast<ReturnStmt>(Child)) {
+      if (R->getRetValue() || I + 1 != Children.size()) {
+        error(R, "unsupported return: only a leading top-level entry guard is "
+                 "supported");
+        return;
+      }
+      continue;
+    }
+    if (!stmt(Child, Local))
+      return;
+  }
+  for (unsigned K = 0; K < Open; ++K)
+    IR.endRegion();
+  Env.merge(Local, Local);
   if (!HasStore) {
     diagnose(C, Kernel.getLocation(), "kernel has no store");
     return;

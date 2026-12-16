@@ -14,7 +14,7 @@ static std::string global(Element E) {
   return E == Element::F32 ? "!G" : "!G16";
 }
 std::string Builder::fresh() { return "%v" + to_string(Next++); }
-std::string Builder::constant(int V) {
+std::string Builder::constant(long long V) {
   auto &Id = Constants[V];
   if (Id.empty()) {
     Id = fresh();
@@ -54,17 +54,17 @@ Tile Builder::allocate(TileType S) {
   line(name(T) + " = pto.alloc_tile : " + vec(typeId(S)));
   return T;
 }
-void Builder::beginFor(int Step, const std::vector<Tile> &ScopeTiles) {
+void Builder::beginFor(int Step, const std::vector<Tile> &ScopeTiles,
+                       const std::string &Start, const std::string &End) {
   Loops.push_back(fresh());
-  auto Zero = constant(0), Stride = constant(Step ? Step : 1);
-  line("scf.for " + Loops.back() + " = " + Zero + " to " + arg(Count) +
-       " step " + Stride + " {");
+  auto Stride = constant(Step ? Step : 1);
+  line("scf.for " + Loops.back() + " = " + Start + " to " + End + " step " +
+       Stride + " {");
   ++Depth;
   if (Step) {
     auto Remaining = fresh();
     ValidRows = fresh();
-    line(Remaining + " = arith.subi " + arg(Count) + ", " + Loops.back() +
-         " : index");
+    line(Remaining + " = arith.subi " + End + ", " + Loops.back() + " : index");
     line(ValidRows + " = arith.minui " + Remaining + ", " + Stride +
          " : index");
     for (auto T : ScopeTiles) {
@@ -79,9 +79,54 @@ void Builder::endFor() {
   Loops.pop_back();
   endRegion();
 }
-void Builder::beginIf(unsigned P) {
-  line("scf.if " + arg(P) + " {");
+void Builder::beginIf(const std::string &Cond) {
+  line("scf.if " + Cond + " {");
   ++Depth;
+}
+std::string Builder::argValue(unsigned I) const {
+  return "%arg" + to_string(I);
+}
+std::string Builder::boolConstant(bool V) {
+  auto &Id = BoolConstants[V];
+  if (Id.empty()) {
+    Id = fresh();
+    Prologue +=
+        "    " + Id + " = arith.constant " + (V ? "true" : "false") + "\n";
+  }
+  return Id;
+}
+std::string Builder::compare(const char *Pred, const std::string &L,
+                             const std::string &R) {
+  auto D = fresh();
+  line(D + " = arith.cmpi " + Pred + ", " + L + ", " + R + " : index");
+  return D;
+}
+std::string Builder::arith(const char *Op, const std::string &L,
+                           const std::string &R) {
+  auto D = fresh();
+  line(D + " = arith." + Op + " " + L + ", " + R + " : index");
+  return D;
+}
+std::string Builder::select(const std::string &Cond, const std::string &T,
+                            const std::string &F, const char *Ty) {
+  auto D = fresh();
+  line(D + " = arith.select " + Cond + ", " + T + ", " + F + " : " + Ty);
+  return D;
+}
+std::string Builder::boolNot(const std::string &V) {
+  auto D = fresh();
+  line(D + " = arith.xori " + V + ", " + boolConstant(true) + " : i1");
+  return D;
+}
+std::string Builder::boolAnd(const std::string &L, const std::string &R) {
+  auto D = fresh();
+  line(D + " = arith.andi " + L + ", " + R + " : i1");
+  return D;
+}
+std::string Builder::boolOr(const std::string &L, const std::string &R) {
+  auto D = fresh();
+  line(D + " = arith.ori " + L + ", " + R + " : i1");
+  return D;
 }
 void Builder::otherwise() {
   --Depth;
@@ -92,10 +137,23 @@ void Builder::endRegion() {
   --Depth;
   line("}");
 }
-std::string Builder::partition(unsigned Base, TileType S) {
+std::string Builder::pointerOffset(const std::string &Ptr, Element DType,
+                                   long long Offset) {
+  auto Key = std::make_tuple(Ptr, DType, Offset);
+  auto It = Offsets.find(Key);
+  if (It != Offsets.end())
+    return It->second;
+  auto C = constant(Offset);
+  auto Id = fresh();
+  Prologue += "    " + Id + " = pto.addptr " + Ptr + ", " + C + " : !pto.ptr<" +
+              dtype(DType) + ">, index -> !pto.ptr<" + dtype(DType) + ">\n";
+  Offsets[Key] = Id;
+  return Id;
+}
+std::string Builder::partition(const std::string &Ptr, TileType S) {
   unsigned Id = typeId(S);
   auto R = constant(S.Rows), C = constant(S.Cols);
-  auto &View = Views[{Base, Id}];
+  auto &View = Views[{Ptr, Id}];
   if (View.empty()) {
     auto H = arg(Count);
     if (!S.DynamicRows) {
@@ -105,7 +163,7 @@ std::string Builder::partition(unsigned Base, TileType S) {
     }
     View = fresh();
     auto Unit = constant(1);
-    Prologue += "    " + View + " = pto.make_tensor_view " + arg(Base) +
+    Prologue += "    " + View + " = pto.make_tensor_view " + Ptr +
                 ", shape = [" + H + ", " + C + "], strides = [" + C + ", " +
                 Unit + "] : " + global(S.DType) + "\n";
   }
@@ -120,8 +178,9 @@ std::string Builder::partition(unsigned Base, TileType S) {
        C + "] : " + global(S.DType) + " -> " + part(Id));
   return P;
 }
-void Builder::transfer(const char *Op, bool Store, Tile T, unsigned Base) {
-  auto P = partition(Base, T.Type);
+void Builder::transfer(const char *Op, bool Store, Tile T,
+                       const std::string &Ptr) {
+  auto P = partition(Ptr, T.Type);
   auto Id = typeId(T.Type);
   auto Gm = P + " : " + part(Id), Local = name(T) + " : " + vec(Id);
   line(std::string(Op) + " ins(" + (Store ? Local : Gm) + ") outs(" +
@@ -152,7 +211,8 @@ std::string Builder::finish(std::string Name,
     if (I)
       IR += ", ";
     IR += arg(I) + ": ";
-    IR += Args[I].Form == Param::Count ? "index"
+    IR += (Args[I].Form == Param::Count || Args[I].Form == Param::Scalar)
+              ? "index"
           : Args[I].Form == Param::Predicate
               ? "i1"
               : "!pto.ptr<" + dtype(Args[I].DType) + ">";

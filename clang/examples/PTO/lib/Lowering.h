@@ -21,6 +21,11 @@ void lowerKernel(ASTContext &, const FunctionDecl *);
 // the builder, but only definitely initialized handles survive control joins.
 struct Scope {
   llvm::DenseMap<const ValueDecl *, Tile> Tiles;
+  llvm::DenseMap<const ValueDecl *, unsigned> ArgAliases;
+  llvm::DenseMap<const ValueDecl *, std::string> IndexValues;
+  llvm::DenseMap<const ValueDecl *, std::string> BoolValues;
+  llvm::DenseMap<const ValueDecl *, Param::Kind> ParamForms;
+  std::set<const ValueDecl *> ReadOnly;
   std::set<unsigned> Initialized;
   const VarDecl *Index = nullptr;
   std::optional<Tile> lookup(const Expr *) const;
@@ -35,6 +40,11 @@ struct Operation {
   const char *Mnemonic;
 };
 const Operation *resolve(const FunctionDecl *);
+struct PointerValue {
+  std::string SSA;
+  Element DType;
+  Param::Kind Form;
+};
 
 class Lowering {
   ASTContext &C;
@@ -54,11 +64,14 @@ class Lowering {
   bool call(const CallExpr *, Scope &);
   bool helper(const CallExpr *, const FunctionDecl *, Scope &);
   bool transfer(const CallExpr *, const Operation &, Scope &);
+  std::optional<PointerValue> pointerBase(const Expr *, const Scope &);
   bool compute(const CallExpr *, const Operation &, Scope &);
   bool error(const Stmt *S, llvm::StringRef Msg) {
     return diagnose(C, S->getBeginLoc(), Msg);
   }
-  std::optional<unsigned> argument(const Expr *E) const;
+  std::optional<unsigned> argument(const Expr *E, const Scope &Env) const;
+  std::optional<std::string> indexValue(const Expr *E, Scope &Env);
+  std::optional<std::string> condition(const Expr *E, Scope &Env);
 
 public:
   Lowering(ASTContext &C, const FunctionDecl &K, std::vector<Param> Args,

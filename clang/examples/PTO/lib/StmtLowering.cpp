@@ -29,6 +29,52 @@ bool Lowering::decl(const DeclStmt *D, Scope &Env) {
     if (V->isConstexpr() && T->isIntegerType() && !T.isVolatileQualified() &&
         V->getInit() && !V->getInit()->HasSideEffects(C))
       continue;
+    if (!T.isVolatileQualified() && V->hasLocalStorage() && V->getInit()) {
+      QualType U = T.getUnqualifiedType();
+      if (C.hasSameType(U, C.LongTy) || C.hasSameType(U, C.BoolTy)) {
+        auto Idx = argument(V->getInit(), Env);
+        auto Want =
+            C.hasSameType(U, C.LongTy) ? Param::Count : Param::Predicate;
+        if (Idx && Args[*Idx].Form == Want) {
+          Env.ArgAliases[V] = *Idx;
+          continue;
+        }
+        if (C.hasSameType(U, C.LongTy)) {
+          if (auto Val = indexValue(V->getInit(), Env)) {
+            Env.IndexValues[V] = *Val;
+            continue;
+          }
+        } else {
+          if (auto Val = condition(V->getInit(), Env)) {
+            Env.BoolValues[V] = *Val;
+            continue;
+          }
+        }
+        return diagnose(C, V->getLocation(),
+                        "unsupported scalar declaration: expected a matching "
+                        "kernel parameter alias");
+      }
+      if (T->isReferenceType()) {
+        QualType Base = T.getNonReferenceType();
+        auto S = tileShape(C, Base.getUnqualifiedType());
+        if (S) {
+          if (Base.isVolatileQualified())
+            return diagnose(C, V->getLocation(),
+                            "unsupported volatile tile reference");
+          if (RowMode && S->RowScalar)
+            return error(D, "row reductions require full tiles");
+          auto TileVal = Env.lookup(V->getInit());
+          if (!TileVal)
+            return diagnose(
+                C, V->getLocation(),
+                "unsupported tile alias: expected an existing tile");
+          Env.Tiles[V] = *TileVal;
+          if (Base.isConstQualified())
+            Env.ReadOnly.insert(V);
+          continue;
+        }
+      }
+    }
     auto S = tileShape(C, T);
     auto *Init = dyn_cast_or_null<CXXConstructExpr>(V->getInit());
     if (!S || T.hasQualifiers() || !V->hasLocalStorage() || !Init ||
@@ -61,27 +107,37 @@ bool Lowering::loop(const ForStmt *L, Scope &Env) {
                 : nullptr;
   if (I && !checkCleanup(C, I))
     return false;
-  auto *Zero =
-      I && I->getInit()
-          ? dyn_cast<IntegerLiteral>(I->getInit()->IgnoreParenImpCasts())
-          : nullptr;
-  if (!Zero || !Zero->getValue().isZero() || !I->hasLocalStorage() ||
+  if (!I || !I->getInit() || !I->hasLocalStorage() ||
       !C.hasSameType(I->getType(), C.LongTy) || !Test ||
-      Test->getOpcode() != BO_LT || reference(Test->getLHS()) != I ||
-      argument(Test->getRHS()) != Count)
+      Test->getOpcode() != BO_LT || reference(Test->getLHS()) != I)
     return error(L,
                  "unsupported loop: expected for (long i = 0; i < count; ++i)");
+  std::string Start, End;
   if (RowMode) {
     // Row mode uses a physical row offset, not a block number.
+    auto *Zero = dyn_cast<IntegerLiteral>(I->getInit()->IgnoreParenImpCasts());
     auto *Step =
         Add ? dyn_cast<IntegerLiteral>(Add->getRHS()->IgnoreParenImpCasts())
             : nullptr;
-    if (Env.Index || RowLoopUsed || RowStep <= 0 || !Step ||
-        Add->getOpcode() != BO_AddAssign || reference(Add->getLHS()) != I ||
-        Step->getValue() != static_cast<unsigned>(RowStep))
+    if (!Zero || !Zero->getValue().isZero() || Env.Index || RowLoopUsed ||
+        RowStep <= 0 || !Step || Add->getOpcode() != BO_AddAssign ||
+        reference(Add->getLHS()) != I ||
+        Step->getValue() != static_cast<unsigned>(RowStep) ||
+        argument(Test->getRHS(), Env) != Count)
       return error(L, "unsupported row loop step: expected row += tile height");
-  } else if (!Inc || !Inc->isIncrementOp() || reference(Inc->getSubExpr()) != I)
-    return error(L, "unsupported loop step: use ++i");
+    Start = IR.indexConstant(0);
+    End = IR.argValue(Count);
+  } else {
+    if (!Inc || !Inc->isIncrementOp() || reference(Inc->getSubExpr()) != I)
+      return error(L, "unsupported loop step: use ++i");
+    auto S = indexValue(I->getInit(), Env);
+    auto E = indexValue(Test->getRHS(), Env);
+    if (!S || !E)
+      return error(
+          L, "unsupported loop: expected for (long i = start; i < end; ++i)");
+    Start = *S;
+    End = *E;
+  }
   // No propagation out of a possibly zero-trip loop. The body must also
   // be valid on the first iteration, without relying on a prior store.
   Scope Local = Env;
@@ -92,8 +148,11 @@ bool Lowering::loop(const ForStmt *L, Scope &Env) {
       ScopeTiles.push_back(Entry.second);
     std::sort(ScopeTiles.begin(), ScopeTiles.end(),
               [](Tile A, Tile B) { return A.Id < B.Id; });
+    ScopeTiles.erase(std::unique(ScopeTiles.begin(), ScopeTiles.end(),
+                                 [](Tile A, Tile B) { return A.Id == B.Id; }),
+                     ScopeTiles.end());
   }
-  IR.beginFor(RowMode ? RowStep : 0, ScopeTiles);
+  IR.beginFor(RowMode ? RowStep : 0, ScopeTiles, Start, End);
   if (RowMode)
     RowLoopUsed = true; // Only one row loop per kernel.
   if (!stmt(L->getBody(), Local))
@@ -121,11 +180,12 @@ bool Lowering::branch(const IfStmt *If, Scope &Env) {
       Env.merge(Local, Local);
     return Ok;
   }
-  auto P = argument(If->getCond());
-  if (!P || Args[*P].Form != Param::Predicate)
-    return error(If, "unsupported condition: expected a bool kernel parameter");
+  auto Cond = condition(If->getCond(), Env);
+  if (!Cond)
+    return error(If, "unsupported condition: expected a bool parameter, "
+                     "comparison or boolean expression");
   Scope Then = Env, Else = Env;
-  IR.beginIf(*P);
+  IR.beginIf(*Cond);
   if (!stmt(If->getThen(), Then))
     return false;
   if (If->getElse()) {
@@ -159,6 +219,9 @@ bool Lowering::stmt(const Stmt *S, Scope &Env) {
     return call(Call, Env);
   if (isa<NullStmt>(S))
     return true;
+  if (isa<ReturnStmt>(S))
+    return error(S, "unsupported return: only a leading top-level entry guard "
+                    "is supported");
   return error(S, "unsupported statement in PTO kernel");
 }
 } // namespace pto_frontend

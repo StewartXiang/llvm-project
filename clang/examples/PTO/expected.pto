@@ -3,7 +3,7 @@
 !G = !pto.tensor_view<?x?xf32>
 module attributes {pto.target_arch = "a5"} {
   func.func @vector_add(%arg0: !pto.ptr<f32>, %arg1: !pto.ptr<f32>, %arg2: !pto.ptr<f32>, %arg3: index) attributes {pto.entry, pto.kernel_kind = #pto.kernel_kind<vector>} {
-    %v4 = arith.constant 0 : index
+    %v3 = arith.constant 0 : index
     %v5 = arith.constant 1 : index
     %v6 = arith.constant 256 : index
     %v7 = arith.muli %arg3, %v5 : index
@@ -15,16 +15,16 @@ module attributes {pto.target_arch = "a5"} {
     %t0 = pto.alloc_tile : !V0
     %t1 = pto.alloc_tile : !V0
     %t2 = pto.alloc_tile : !V0
-    scf.for %v3 = %v4 to %arg3 step %v5 {
-      %v9 = arith.muli %v3, %v5 : index
-      %v10 = pto.partition_view %v8, offsets = [%v9, %v4], sizes = [%v5, %v6] : !G -> !P0
+    scf.for %v4 = %v3 to %arg3 step %v5 {
+      %v9 = arith.muli %v4, %v5 : index
+      %v10 = pto.partition_view %v8, offsets = [%v9, %v3], sizes = [%v5, %v6] : !G -> !P0
       pto.tload ins(%v10 : !P0) outs(%t0 : !V0)
-      %v13 = arith.muli %v3, %v5 : index
-      %v14 = pto.partition_view %v12, offsets = [%v13, %v4], sizes = [%v5, %v6] : !G -> !P0
+      %v13 = arith.muli %v4, %v5 : index
+      %v14 = pto.partition_view %v12, offsets = [%v13, %v3], sizes = [%v5, %v6] : !G -> !P0
       pto.tload ins(%v14 : !P0) outs(%t1 : !V0)
       pto.tadd ins(%t0, %t1 : !V0, !V0) outs(%t2 : !V0)
-      %v17 = arith.muli %v3, %v5 : index
-      %v18 = pto.partition_view %v16, offsets = [%v17, %v4], sizes = [%v5, %v6] : !G -> !P0
+      %v17 = arith.muli %v4, %v5 : index
+      %v18 = pto.partition_view %v16, offsets = [%v17, %v3], sizes = [%v5, %v6] : !G -> !P0
       pto.tstore ins(%t2 : !V0) outs(%v18 : !P0)
     }
     return
