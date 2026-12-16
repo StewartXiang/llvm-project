@@ -13,6 +13,19 @@ SSA = r"%[\w.$-]+"
 VEC = (1, 256)
 
 
+def validate_ops(ir, extra=()):
+    allowed = {'pto.alloc_tile', 'pto.make_tensor_view', 'pto.partition_view',
+               'pto.tload', 'pto.tstore', 'pto.tadd', 'scf.for', 'scf.if',
+               'arith.constant', 'arith.muli', *extra}
+    for line in ir.splitlines():
+        text = line.strip()
+        if not text or text.startswith(('!', 'module ', 'func.func ', '}')) or text == 'return':
+            continue
+        op = re.sub(r'^%[\w.$-]+\s*=\s*', '', text).split()[0]
+        if op not in allowed:
+            raise AssertionError(f'unexpected operation: {op}')
+
+
 def compile_fixture(source):
     plugin = os.environ.get("PTO_PLUGIN", str(ROOT / "PTO.so"))
     cmd = [os.environ.get("CLANG", "clang++"), "-std=c++20", "-fsyntax-only",
@@ -29,6 +42,7 @@ class Positive(unittest.TestCase):
         result = compile_fixture(TESTS / 'positive' / (name + '.cpp'))
         self.assertEqual(result.returncode, 0, result.stderr)
         ir = result.stdout
+        validate_ops(ir)
         self.assertIn('pto.target_arch = "a5"', ir)
         self.assertIn('pto.entry', ir)
         self.assertIn('kernel_kind<vector>', ir)
