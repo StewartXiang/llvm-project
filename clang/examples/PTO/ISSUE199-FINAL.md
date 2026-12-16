@@ -3,6 +3,7 @@
 
 - 对应任务：[LinxISA/llvm-project#199](https://github.com/LinxISA/llvm-project/issues/199)（提出人 mouliangyu）
 - 后续演进 issue：[LinxISA/llvm-project#229](https://github.com/LinxISA/llvm-project/issues/229)
+- #199 最终交付评论：[issuecomment-7772914398](https://github.com/LinxISA/llvm-project/issues/199#issuecomment-7772914398)
 - 调研与验证基线：PTOAS `master` 只读快照（`research/PTOAS-master/`，上游 GitCode `cann/pto-as`）+ `ptoas 0.79` release wheel；目标架构 Davinci A5
 - 原型代码：[StewartXiang/llvm-project / pto-199-ast / clang/examples/PTO](https://github.com/StewartXiang/llvm-project/tree/pto-199-ast/clang/examples/PTO)（v0.4.1；本地代码提交 `1e9c92d`，push 后对应远端 `0827b9b1c7709cf326b219ecdab275c47b8d4665`）
 - 说明：按 #199 原文，**原型不是必交付项**。本原型是调研过程中为验证「C++ → AST → PTO IR → A5 后端」而补充的最小实验实现，作为可行性证据，不应当作 production-grade C++ 编译器。
@@ -323,7 +324,7 @@ PTOC=$PWD/build/bin/ptoc DEVICE=<id> bash e2e/semantics/run.sh
 - 问题2 特性矩阵：[#199 comment 7693747443](https://github.com/LinxISA/llvm-project/issues/199#issuecomment-7693747443)
 - 问题3 映射与原型：[#199 comment 7712200118](https://github.com/LinxISA/llvm-project/issues/199#issuecomment-7712200118)
 - P0 进展与 A5 验证：[#199 comment 7718277985](https://github.com/LinxISA/llvm-project/issues/199#issuecomment-7718277985)
-- 最终交付件：本文件及 #199 最终交付评论（见 #199 评论）
+- 最终交付件：本文件及 [#199 最终交付评论](https://github.com/LinxISA/llvm-project/issues/199#issuecomment-7772914398)
 - 后续演进 issue：**[#229](https://github.com/LinxISA/llvm-project/issues/229)**
 
 ### 待评审确认的决策项（沿用原报告）
