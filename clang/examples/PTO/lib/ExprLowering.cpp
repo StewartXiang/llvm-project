@@ -62,7 +62,7 @@ std::optional<std::string> Lowering::indexValue(const Expr *E, Scope &Env) {
   if (auto *B = dyn_cast<BinaryOperator>(E)) {
     if (B->getOpcode() == BO_Div || B->getOpcode() == BO_Rem) {
       auto D = intConstValue(B->getRHS(), C);
-      if (!D || *D == 0)
+      if (!D || *D == 0 || *D == -1)
         return std::nullopt;
     }
     const char *Op = nullptr;

@@ -307,6 +307,12 @@ class Semantics(unittest.TestCase):
             text.startswith("pto.tload ") and any(k == "if" for k, _ in stack)
             for text, stack in _regions(ir)))
 
+    def test_trailing_continue(self):
+        ir = self.emit("trailing_continue", "arith.cmpi")
+        self.assertIn("arith.cmpi eq", ir)
+        self.assertEqual(ir.count("pto.tload"), 1)
+        self.assertEqual(ir.count("pto.tstore"), 1)
+
     def test_clang_rejects(self):
         for name, message in [("static_assert_fail", "static assertion failed"),
                               ("auto_by_value", "deleted")]:
@@ -348,6 +354,9 @@ class Semantics(unittest.TestCase):
             ("continue_loop", "unsupported statement", "continue;"),
             ("nonvoid_helper", "unsupported call", "helper();"),
             ("aggregate", "unsupported declaration", "Pair p;"),
+            ("trailing_continue_effect", "unsupported continue guard condition",
+             "if (flush(c, x, i)) continue;"),
+            ("div_neg_one", "unsupported condition", "d / -1 > 0"),
         ]
         for name, message, anchor in cases:
             with self.subTest(name=name):

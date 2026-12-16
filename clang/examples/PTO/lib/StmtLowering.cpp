@@ -184,13 +184,13 @@ bool Lowering::loop(const ForStmt *L, Scope &Env) {
     for (size_t J = 0; J < Children.size(); ++J) {
       const Stmt *Child = Children[J];
       if (auto *If = continueGuard(Child)) {
-        if (J + 1 == Children.size())
-          continue;
         auto Cond = condition(If->getCond(), BodyScope);
         if (!Cond)
           return error(If,
                        "unsupported continue guard condition: expected "
                        "a bool parameter, comparison or boolean expression");
+        if (J + 1 == Children.size())
+          continue;
         IR.beginIf(IR.boolNot(*Cond));
         ++Open;
         continue;

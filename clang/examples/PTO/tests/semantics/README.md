@@ -43,6 +43,7 @@ PTO_PLUGIN=$PWD/build/lib/PTO.so CLANG=clang++-18 \
 | Loop bound via constant division | `positive/const_divisor.cpp` | `arith.divsi` allowed only with nonzero constant divisor |
 | Braced entry return guard | `positive/guard_braced.cpp` | single-return block normalized to entry guard |
 | Loop `continue` guard at body top level | `positive/continue_guard.cpp` | `if (cond) continue;` wraps remaining loop body in `scf.if (!cond)` (normal loops only) |
+| Trailing pure `if (cond) continue;` | `positive/trailing_continue.cpp` | condition is still lowered/validated (no observable side effect) |
 
 Existing P0/P1 fixtures (`tests/positive`, `tests/negative`, `e2e/`) cover the
 earlier Tile shape/dtype/valid-row/reduction/broadcast semantics.
@@ -70,6 +71,8 @@ earlier Tile shape/dtype/valid-row/reduction/broadcast semantics.
 | Entry guard inside a nested block | `negative/nested_block_guard.cpp` | only top-level entry guard accepted |
 | Nested `continue` inside an inner block/if | `negative/continue_loop.cpp` | only direct loop-body `if (cond) continue;` accepted |
 | Non-void helper or user aggregate | `negative/nonvoid_helper.cpp`, `negative/aggregate.cpp` | rejected by call/declaration checks |
+| Trailing continue whose condition has a side-effecting call | `negative/trailing_continue_effect.cpp` | condition validated before tail skip |
+| Signed division/remainder by `-1` after guarded runtime numerator | `negative/div_neg_one.cpp` | rejected to avoid INT64_MIN/-1 overflow UB |
 
 ## Known boundaries
 
@@ -80,7 +83,7 @@ earlier Tile shape/dtype/valid-row/reduction/broadcast semantics.
   inside that extent (checked by the user contract, not proven statically).
 - `&&`/`||` conditions are lowered eagerly; operands are restricted to pure
   scalar expressions, and division/remainder requires a compile-time nonzero
-  divisor, so observable short-circuit traps/side effects are rejected.
+  divisor other than `-1`, so observable short-circuit traps/side effects are rejected.
 - Primitive template arguments are checked after substitution: the destination
   of `load/add_into/.../store` cannot become const or volatile through explicit
   template arguments.
