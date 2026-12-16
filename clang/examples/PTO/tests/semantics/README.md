@@ -35,6 +35,13 @@ PTO_PLUGIN=$PWD/build/lib/PTO.so CLANG=clang++-18 \
 | Helper scalar/bool parameters from computed values | `positive/helper_scalar_expr.cpp` | inline binds index and `i1` SSA into helper scope |
 | Ternary over pure scalar expressions | `positive/ternary.cpp` | `arith.select` for index and `i1` values |
 | Boolean equality/inequality | `positive/bool_compare.cpp` | promoted bool comparison via `arith.xori` |
+| Two helper specializations of different shapes | `positive/helper_two_shapes.cpp` | distinct Tile types/allocations remain |
+| Namespace alias to `pto` | `positive/namespace_alias.cpp` | canonical qualified names resolve same primitives |
+| Shadowed Tile in inner block | `positive/block_shadow.cpp` | declaration identity keeps inner/outer tiles separate |
+| Local `constexpr` dims/branch | `positive/constexpr_local.cpp` | constant folding and discarded branch skip |
+| Pointer offset passed into a helper | `positive/helper_pointer_offset.cpp` | helper receives `pto.addptr` SSA with effective read-only form |
+| Loop bound via constant division | `positive/const_divisor.cpp` | `arith.divsi` allowed only with nonzero constant divisor |
+| Braced entry return guard | `positive/guard_braced.cpp` | single-return block normalized to entry guard |
 
 Existing P0/P1 fixtures (`tests/positive`, `tests/negative`, `e2e/`) cover the
 earlier Tile shape/dtype/valid-row/reduction/broadcast semantics.
@@ -59,6 +66,7 @@ earlier Tile shape/dtype/valid-row/reduction/broadcast semantics.
 | Failing `static_assert`, `auto` by-value Tile copy | `negative/static_assert_fail.cpp`, `negative/auto_by_value.cpp` | rejected by Clang before plugin IR |
 | Explicit template args making primitive destination const/volatile | `negative/explicit_const_load.cpp`, `negative/explicit_const_store.cpp`, `negative/explicit_volatile.cpp` | rejected by instantiated parameter type check |
 | Division/remainder by a runtime operand inside protected `&&`/`?:` | `negative/protected_div.cpp`, `negative/ternary_div.cpp` | rejected: denominator must be a nonzero constant |
+| Entry guard inside a nested block | `negative/nested_block_guard.cpp` | only top-level entry guard accepted |
 
 ## Known boundaries
 

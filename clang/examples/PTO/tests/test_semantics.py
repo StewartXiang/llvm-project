@@ -249,6 +249,53 @@ class Semantics(unittest.TestCase):
         self.assertIn("arith.xori", ir)
         self.assertIn("arith.cmpi sgt", ir)
 
+    def test_helper_two_shapes(self):
+        ir = self.emit("helper_two_shapes")
+        self.assertIn("!pto.tile_buf<vec, 16x64xf32>", ir)
+        self.assertIn("!pto.tile_buf<vec, 32x32xf32>", ir)
+        self.assertEqual(ir.count("pto.alloc_tile"), 2)
+        self.assertEqual(ir.count("pto.tload"), 2)
+        self.assertEqual(ir.count("pto.tstore"), 2)
+        self.assertNotIn("func.call", ir)
+
+    def test_namespace_alias(self):
+        ir = self.emit("namespace_alias")
+        self.assertIn("pto.tload", ir)
+        self.assertIn("pto.tstore", ir)
+
+    def test_block_shadow(self):
+        ir = self.emit("block_shadow")
+        self.assertIn("!pto.tile_buf<vec, 16x64xf32>", ir)
+        self.assertIn("!pto.tile_buf<vec, 8x64xf32>", ir)
+        self.assertEqual(ir.count("pto.alloc_tile"), 2)
+        self.assertEqual(ir.count("pto.tload"), 2)
+        self.assertEqual(ir.count("pto.tstore"), 2)
+
+    def test_constexpr_local(self):
+        ir = self.emit("constexpr_local")
+        self.assertIn("!pto.tile_buf<vec, 16x64xf32>", ir)
+        self.assertEqual(ir.count("pto.tadd"), 1)
+        self.assertEqual(ir.count("pto.tstore"), 1)
+
+    def test_helper_pointer_offset(self):
+        ir = self.emit("helper_pointer_offset", "pto.addptr")
+        self.assertEqual(ir.count("pto.addptr"), 1)
+        self.assertRegex(
+            ir, r"pto\.make_tensor_view %v\d+, shape = \[%v\d+, %v\d+\]")
+        self.assertEqual(ir.count("pto.tload"), 1)
+        self.assertEqual(ir.count("pto.tstore"), 1)
+
+    def test_const_divisor(self):
+        ir = self.emit("const_divisor", "arith.divsi")
+        self.assertRegex(ir, r"arith\.divsi %arg2, %\w+ : index")
+        self.assertRegex(ir, r"scf\.for %\w+ = %\w+ to %\w+ step")
+
+    def test_guard_braced(self):
+        ir = self.emit("guard_braced", "arith.cmpi", "arith.xori")
+        self.assertEqual(ir.count("scf.if"), 1)
+        self.assertIn("pto.tload", ir)
+        self.assertIn("pto.tstore", ir)
+
     def test_clang_rejects(self):
         for name, message in [("static_assert_fail", "static assertion failed"),
                               ("auto_by_value", "deleted")]:
@@ -286,6 +333,7 @@ class Semantics(unittest.TestCase):
             ("explicit_volatile", "volatile destination", "load<volatile T>"),
             ("protected_div", "unsupported condition", "n / d > 0"),
             ("ternary_div", "unsupported scalar declaration", "const long q ="),
+            ("nested_block_guard", "unsupported return", "if (n == 0) return;"),
         ]
         for name, message, anchor in cases:
             with self.subTest(name=name):
