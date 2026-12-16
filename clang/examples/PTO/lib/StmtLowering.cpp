@@ -32,8 +32,17 @@ bool Lowering::decl(const DeclStmt *D, Scope &Env) {
     auto *Init = dyn_cast_or_null<CXXConstructExpr>(V->getInit());
     if (!S || T.hasQualifiers() || !V->hasLocalStorage() || !Init ||
         Init->getNumArgs() || !Init->getConstructor()->isTrivial())
-      return diagnose(C, V->getLocation(),
-                      "unsupported declaration: expected local f32 VecTile");
+      return diagnose(
+          C, V->getLocation(),
+          "unsupported declaration: expected local row-major f32/f16 VecTile");
+    if (RowMode) {
+      if (Env.Index || !Stack.empty() || RowStep < 0 ||
+          (RowStep && RowStep != S->Rows))
+        return error(
+            D, "row mode requires same-height tiles declared before the loop");
+      RowStep = S->Rows;
+      S->DynamicRows = true;
+    }
     Env.Tiles[V] = IR.allocate(*S);
   }
   return true;
@@ -43,6 +52,7 @@ bool Lowering::loop(const ForStmt *L, Scope &Env) {
   auto *Init = dyn_cast_or_null<DeclStmt>(L->getInit());
   auto *Test = dyn_cast_or_null<BinaryOperator>(L->getCond());
   auto *Inc = dyn_cast_or_null<UnaryOperator>(L->getInc());
+  auto *Add = dyn_cast_or_null<CompoundAssignOperator>(L->getInc());
   auto *I = Init && Init->isSingleDecl()
                 ? dyn_cast<VarDecl>(Init->getSingleDecl())
                 : nullptr;
@@ -55,15 +65,27 @@ bool Lowering::loop(const ForStmt *L, Scope &Env) {
   if (!Zero || !Zero->getValue().isZero() || !I->hasLocalStorage() ||
       !C.hasSameType(I->getType(), C.LongTy) || !Test ||
       Test->getOpcode() != BO_LT || reference(Test->getLHS()) != I ||
-      argument(Test->getRHS()) != Count || !Inc || !Inc->isIncrementOp() ||
-      reference(Inc->getSubExpr()) != I)
+      argument(Test->getRHS()) != Count)
     return error(L,
                  "unsupported loop: expected for (long i = 0; i < count; ++i)");
+  if (RowMode) {
+    // Row mode uses a physical row offset, not a block number.
+    auto *Step =
+        Add ? dyn_cast<IntegerLiteral>(Add->getRHS()->IgnoreParenImpCasts())
+            : nullptr;
+    if (Env.Index || RowStep <= 0 || !Step ||
+        Add->getOpcode() != BO_AddAssign || reference(Add->getLHS()) != I ||
+        Step->getValue() != static_cast<unsigned>(RowStep))
+      return error(L, "unsupported row loop step: expected row += tile height");
+  } else if (!Inc || !Inc->isIncrementOp() || reference(Inc->getSubExpr()) != I)
+    return error(L, "unsupported loop step: use ++i");
   // No propagation out of a possibly zero-trip loop. The body must also
   // be valid on the first iteration, without relying on a prior store.
   Scope Local = Env;
   Local.Index = I;
-  IR.beginFor();
+  IR.beginFor(RowMode ? RowStep : 0);
+  if (RowMode)
+    RowStep = -1; // Only one row loop; no cross-loop active extents.
   if (!stmt(L->getBody(), Local))
     return false;
   IR.endFor();
@@ -71,6 +93,8 @@ bool Lowering::loop(const ForStmt *L, Scope &Env) {
 }
 
 bool Lowering::branch(const IfStmt *If, Scope &Env) {
+  if (RowMode && !Env.Index && !If->isConstexpr())
+    return error(If, "row mode only supports runtime branches inside the loop");
   if (If->getInit() || If->getConditionVariable() || If->isConsteval())
     return error(If, "unsupported conditional initializer or consteval branch");
   if (If->isConstexpr()) {
@@ -80,7 +104,7 @@ bool Lowering::branch(const IfStmt *If, Scope &Env) {
     return !*Selected || stmt(*Selected, Env);
   }
   auto P = argument(If->getCond());
-  if (!P || Args[*P] != Param::Predicate)
+  if (!P || Args[*P].Form != Param::Predicate)
     return error(If, "unsupported condition: expected a bool kernel parameter");
   Scope Then = Env, Else = Env;
   IR.beginIf(*P);

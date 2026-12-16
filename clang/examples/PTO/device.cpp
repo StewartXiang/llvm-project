@@ -20,14 +20,21 @@ int main(int argc, char **argv) {
     return 2;
   int device = std::atoi(argv[1]), width = std::atoi(argv[2]);
   bool guarded = std::atoi(argv[3]);
-  if (width != 256 && width != 1024)
+  if (width != 256 && width != 1024 && width != 64)
     return 2;
   CHECK(aclInit(nullptr));
   CHECK(aclrtSetDevice(device));
   aclrtStream stream;
   CHECK(aclrtCreateStream(&stream));
   constexpr int pad = 128;
+#ifdef TAIL_KERNEL
+  const int counts[] = {0, 1, 15, 16, 17, 19, 32, 33};
+  // Include the rounded-up region in the output canary check.
+  int length = 48 * width + 2 * pad;
+#else
+  const int counts[] = {0, 1, 3};
   int length = 4 * width + 2 * pad;
+#endif
   size_t bytes = length * sizeof(float);
   std::vector<float> a(length), b(length), got(length),
       initial(length, -98765.f);
@@ -43,7 +50,7 @@ int main(int argc, char **argv) {
   }
   CHECK(aclrtMemcpy(buf[0], bytes, a.data(), bytes, ACL_MEMCPY_HOST_TO_DEVICE));
   CHECK(aclrtMemcpy(buf[1], bytes, b.data(), bytes, ACL_MEMCPY_HOST_TO_DEVICE));
-  for (int blocks : {0, 1, 3}) {
+  for (int blocks : counts) {
     for (bool write : {false, true}) {
       if (!guarded && !write)
         continue;
@@ -60,6 +67,8 @@ int main(int argc, char **argv) {
           want = a[i];
 #elif defined(CHAIN_KERNEL)
           want = (a[i] + b[i]) + a[i];
+#elif defined(ARITH_KERNEL)
+          want = -a[i] - b[i];
 #else
           want = a[i] + b[i];
 #endif

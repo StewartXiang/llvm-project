@@ -12,17 +12,20 @@ bool diagnose(ASTContext &C, SourceLocation Loc, llvm::StringRef Message) {
 
 std::optional<Param> parameter(ASTContext &C, QualType T) {
   if (C.hasSameType(T, C.LongTy))
-    return Param::Count;
+    return Param{Param::Count};
   if (C.hasSameType(T, C.BoolTy))
-    return Param::Predicate;
-  if (C.hasSameType(T, C.getPointerType(C.FloatTy)))
-    return Param::Buffer;
-  if (C.hasSameType(T, C.getPointerType(C.FloatTy.withConst())))
-    return Param::Input;
+    return Param{Param::Predicate};
+  for (Element E : {Element::F32, Element::F16}) {
+    QualType Scalar = E == Element::F32 ? C.FloatTy : C.Float16Ty;
+    if (C.hasSameType(T, C.getPointerType(Scalar)))
+      return Param{Param::Buffer, E};
+    if (C.hasSameType(T, C.getPointerType(Scalar.withConst())))
+      return Param{Param::Input, E};
+  }
   return std::nullopt;
 }
 
-std::optional<Shape> tileShape(ASTContext &C, QualType T) {
+std::optional<TileType> tileShape(ASTContext &C, QualType T) {
   auto *S = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       T->getAsCXXRecordDecl());
   if (!S ||
@@ -31,8 +34,9 @@ std::optional<Shape> tileShape(ASTContext &C, QualType T) {
       !S->hasTrivialDestructor() || !S->isEmpty())
     return std::nullopt;
   auto A = S->getTemplateArgs().asArray();
-  if (A.size() != 3 || A[0].getKind() != TemplateArgument::Type ||
-      !C.hasSameType(A[0].getAsType(), C.FloatTy) ||
+  if (A.size() != 4 || A[0].getKind() != TemplateArgument::Type ||
+      A[3].getKind() != TemplateArgument::Integral ||
+      !A[3].getAsIntegral().isZero() ||
       A[1].getKind() != TemplateArgument::Integral ||
       A[2].getKind() != TemplateArgument::Integral)
     return std::nullopt;
@@ -40,7 +44,11 @@ std::optional<Shape> tileShape(ASTContext &C, QualType T) {
   int K = A[2].getAsIntegral().getSExtValue();
   if (R <= 0 || K <= 0)
     return std::nullopt;
-  return Shape{R, K};
+  if (C.hasSameType(A[0].getAsType(), C.FloatTy))
+    return TileType{R, K, Element::F32};
+  if (C.hasSameType(A[0].getAsType(), C.Float16Ty))
+    return TileType{R, K, Element::F16};
+  return std::nullopt;
 }
 
 void lowerKernel(ASTContext &C, const FunctionDecl *K) {
@@ -58,13 +66,14 @@ void lowerKernel(ASTContext &C, const FunctionDecl *K) {
   std::optional<unsigned> Count;
   for (auto *P : K->parameters()) {
     auto Kind = parameter(C, P->getType());
-    if (!Kind || (*Kind == Param::Count && Count)) {
+    if (!Kind || (Kind->Form == Param::Count && Count)) {
       diagnose(C, P->getLocation(),
-               "unsupported parameter: use float pointers, bool and one long "
+               "unsupported parameter: use float/_Float16 pointers, bool and "
+               "one long "
                "block count");
       return;
     }
-    if (*Kind == Param::Count)
+    if (Kind->Form == Param::Count)
       Count = Args.size();
     Args.push_back(*Kind);
   }

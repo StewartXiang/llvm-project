@@ -12,10 +12,18 @@ bool marked(const FunctionDecl *F, llvm::StringRef Name) {
 
 const Operation *resolve(const FunctionDecl *F) {
   static constexpr Operation Ops[] = {
-#define PTO_OP(K, A, N, M) {Operation::K, A, N, M},
+#define PTO_OP(K, Count, A, N, M) {Operation::K, Count, A, N, M},
 #include "Operations.def"
 #undef PTO_OP
   };
+  static_assert(
+      [] {
+        for (const auto &Op : Ops)
+          if (Op.Arity != (Op.Form == Operation::Unary ? 2u : 3u))
+            return false;
+        return true;
+      }(),
+      "operation arity must agree with the registered operand form");
   auto Name = F->getQualifiedNameAsString();
   for (const auto &Op : Ops)
     if (Name == Op.Name && marked(F, Op.Annotation))
@@ -31,47 +39,57 @@ bool Lowering::call(const CallExpr *E, Scope &Env) {
   auto *Op = resolve(F);
   if (!Op)
     return helper(E, F, Env);
-  if (E->getNumArgs() != 3)
+  if (E->getNumArgs() != Op->Arity || F->hasBody())
     return error(E, "unsupported primitive signature");
   switch (Op->Form) {
   case Operation::Load:
   case Operation::Store:
-    return transfer(E, Op->Form == Operation::Store, Env);
+    return transfer(E, *Op, Env);
+  case Operation::Unary:
   case Operation::Binary:
-    return binary(E, *Op, Env);
+    return elementwise(E, *Op, Env);
   }
   return error(E, "unsupported operation");
 }
 
-bool Lowering::transfer(const CallExpr *E, bool Store, Scope &Env) {
+bool Lowering::transfer(const CallExpr *E, const Operation &Op, Scope &Env) {
+  bool Store = Op.Form == Operation::Store;
   if (!Env.Index || reference(E->getArg(2)) != Env.Index)
     return error(E, "unsupported block index: use the current loop variable");
   auto T = Env.lookup(E->getArg(Store ? 1 : 0));
   auto Base = argument(E->getArg(Store ? 0 : 1));
   if (!T || !Base ||
-      (Args[*Base] != Param::Buffer && (Store || Args[*Base] != Param::Input)))
+      (Args[*Base].Form != Param::Buffer &&
+       (Store || Args[*Base].Form != Param::Input)))
     return error(
         E, "unsupported transfer: expected tile and compatible GM pointer");
+  if (Args[*Base].DType != T->Type.DType)
+    return error(E, "GM and tile dtype mismatch");
   if (Store) {
     if (!Env.Initialized.count(T->Id))
       return error(E, "uninitialized tile in store");
-    IR.store(*Base, *T);
     HasStore = true;
   } else {
-    IR.load(*T, *Base);
     Env.Initialized.insert(T->Id);
   }
+  IR.transfer(Op.Mnemonic, Store, *T, *Base);
   return true;
 }
 
-bool Lowering::binary(const CallExpr *E, const Operation &Op, Scope &Env) {
-  auto D = Env.lookup(E->getArg(0)), A = Env.lookup(E->getArg(1)),
-       B = Env.lookup(E->getArg(2));
-  if (!D || !A || !B || !(D->Size == A->Size && D->Size == B->Size))
-    return error(E, "expected three same-shape tile handles");
-  if (!Env.Initialized.count(A->Id) || !Env.Initialized.count(B->Id))
-    return error(E, "uninitialized tile in binary operation");
-  IR.binary(Op.Mnemonic, *D, *A, *B);
+bool Lowering::elementwise(const CallExpr *E, const Operation &Op, Scope &Env) {
+  auto D = Env.lookup(E->getArg(0));
+  if (!D)
+    return error(E, "expected tile destination");
+  std::vector<Tile> Inputs;
+  for (unsigned I = 1; I < Op.Arity; ++I) {
+    auto T = Env.lookup(E->getArg(I));
+    if (!T || !(D->Type == T->Type))
+      return error(E, "expected matching tile types");
+    if (!Env.Initialized.count(T->Id))
+      return error(E, "uninitialized tile in elementwise operation");
+    Inputs.push_back(*T);
+  }
+  IR.elementwise(Op.Mnemonic, *D, Inputs);
   Env.Initialized.insert(D->Id);
   return true;
 }

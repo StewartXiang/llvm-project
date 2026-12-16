@@ -12,7 +12,7 @@ namespace pto_frontend {
 using namespace clang;
 bool marked(const FunctionDecl *, llvm::StringRef);
 const ValueDecl *reference(const Expr *);
-std::optional<Shape> tileShape(ASTContext &, QualType);
+std::optional<TileType> tileShape(ASTContext &, QualType);
 std::optional<Param> parameter(ASTContext &, QualType);
 bool diagnose(ASTContext &, SourceLocation, llvm::StringRef);
 void lowerKernel(ASTContext &, const FunctionDecl *);
@@ -28,7 +28,8 @@ struct Scope {
 };
 
 struct Operation {
-  enum Kind { Load, Store, Binary } Form;
+  enum Kind { Load, Store, Unary, Binary } Form;
+  unsigned Arity;
   const char *Annotation;
   const char *Name;
   const char *Mnemonic;
@@ -40,6 +41,8 @@ class Lowering {
   const FunctionDecl &Kernel;
   std::vector<Param> Args;
   unsigned Count;
+  bool RowMode;
+  int RowStep = 0;
   Builder IR;
   std::vector<const FunctionDecl *> Stack;
   bool HasStore = false;
@@ -49,8 +52,8 @@ class Lowering {
   bool branch(const IfStmt *, Scope &);
   bool call(const CallExpr *, Scope &);
   bool helper(const CallExpr *, const FunctionDecl *, Scope &);
-  bool transfer(const CallExpr *, bool Store, Scope &);
-  bool binary(const CallExpr *, const Operation &, Scope &);
+  bool transfer(const CallExpr *, const Operation &, Scope &);
+  bool elementwise(const CallExpr *, const Operation &, Scope &);
   bool error(const Stmt *S, llvm::StringRef Msg) {
     return diagnose(C, S->getBeginLoc(), Msg);
   }
@@ -59,7 +62,8 @@ class Lowering {
 public:
   Lowering(ASTContext &C, const FunctionDecl &K, std::vector<Param> Args,
            unsigned Count)
-      : C(C), Kernel(K), Args(std::move(Args)), Count(Count), IR(Count) {}
+      : C(C), Kernel(K), Args(std::move(Args)), Count(Count),
+        RowMode(marked(&K, "pto::rows")), IR(Count) {}
   void run();
 };
 } // namespace pto_frontend

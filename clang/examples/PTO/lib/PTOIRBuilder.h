@@ -3,45 +3,58 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace pto_frontend {
-struct Shape {
+enum class Element { F32, F16 };
+enum class Layout { RowMajor, ColumnMajor };
+struct TileType {
   int Rows, Cols;
-  bool operator==(Shape S) const { return Rows == S.Rows && Cols == S.Cols; }
+  Element DType;
+  Layout Order = Layout::RowMajor;
+  bool DynamicRows = false;
+  auto key() const { return std::tie(Rows, Cols, DType, Order, DynamicRows); }
+  bool operator==(const TileType &S) const { return key() == S.key(); }
+  bool operator<(const TileType &S) const { return key() < S.key(); }
 };
 struct Tile {
   unsigned Id;
-  Shape Size;
+  TileType Type;
 };
-enum class Param { Input, Buffer, Count, Predicate };
+struct Param {
+  enum Kind { Input, Buffer, Count, Predicate } Form;
+  Element DType = Element::F32;
+};
 
 // Own all textual syntax, SSA naming and prologue placement here. Values
 // never store Clang objects; a different printer can reuse the same lowering.
 class Builder {
   std::string Aliases, Prologue, Body;
-  std::map<std::pair<int, int>, unsigned> Shapes;
+  std::map<TileType, unsigned> Types;
+  std::set<Element> Globals;
+  std::vector<Tile> DynamicTiles;
+  std::string ValidRows;
   std::map<std::pair<unsigned, unsigned>, std::string> Views;
   std::map<int, std::string> Constants;
   std::vector<std::string> Loops;
   unsigned Next = 0, Depth = 0, Count;
   std::string fresh();
   std::string constant(int V);
-  unsigned shapeId(Shape S);
+  unsigned typeId(TileType S);
   void line(const std::string &Text);
-  std::string partition(unsigned Base, Shape S);
+  std::string partition(unsigned Base, TileType S);
 
 public:
   explicit Builder(unsigned Count) : Count(Count) {}
-  Tile allocate(Shape S);
-  void beginFor();
+  Tile allocate(TileType S);
+  void beginFor(int Step);
   void endFor();
   void beginIf(unsigned Predicate);
   void otherwise();
   void endRegion();
-  void load(Tile Dst, unsigned Base);
-  void store(unsigned Base, Tile Src);
-  void binary(const char *Op, Tile Dst, Tile Left, Tile Right);
+  void transfer(const char *Op, bool Store, Tile T, unsigned Base);
+  void elementwise(const char *Op, Tile Dst, const std::vector<Tile> &Inputs);
   std::string finish(std::string Name, const std::vector<Param> &Args) const;
 };
 } // namespace pto_frontend

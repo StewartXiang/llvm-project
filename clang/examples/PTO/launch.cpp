@@ -2,6 +2,10 @@
 #include <stdint.h>
 #ifdef CHAIN_KERNEL
 #define vector_add chain
+#elif defined(ARITH_KERNEL)
+#define vector_add arithmetic
+#elif defined(TAIL_KERNEL)
+#define vector_add tail
 #endif
 #ifdef GUARDED
 #define EXTRA , bool

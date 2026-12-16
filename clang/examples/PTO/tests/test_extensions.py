@@ -29,7 +29,7 @@ class Extensions(unittest.TestCase):
         self.assertEqual((a,b,c,d), (x,tmp,y,out))
 
     def test_tail(self):
-        ir = self.emit('tail', 'arith.subi', 'arith.minui', 'pto.set_validshape')
+        ir = self.emit('tail', 'arith.subi', 'arith.minui')
         self.assertIn('16x64xf32, valid=?x?', ir)
         self.assertIn('!pto.partition_tensor_view<?x64xf32>', ir)
         loop = ir.split('scf.for ')[1]
@@ -40,10 +40,11 @@ class Extensions(unittest.TestCase):
         self.assertEqual(ir.count(f'shape = [{height},'), 3)
         self.assertEqual(loop.count(f'offsets = [{iv},'), 3)
         self.assertEqual(loop.count(f'sizes = [{valid},'), 3)
-        self.assertEqual(loop.count(f', {valid},'), 3)
+        self.assertEqual(loop.count(f'pto.alloc_tile valid_row = {valid} valid_col ='), 3)
 
     def test_rejections(self):
-        for name, msg in [('wrong_precision','dtype'),('wrong_step','step')]:
+        for name, msg in [('wrong_precision','dtype'),('wrong_step','step'),
+                          ('layout','row-major')]:
             with self.subTest(name=name):
                 p = compile_fixture(TESTS/'negative'/f'{name}.cpp')
                 self.assertEqual(p.returncode, 1)

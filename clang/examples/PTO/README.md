@@ -1,4 +1,4 @@
-# PTO frontend 0.2 — Clang plugin for A5 vector kernels
+# PTO frontend 0.3 — Clang plugin for A5 vector kernels
 
 The plugin translates a restricted C++20 AST into textual PTO IR. It does not run ordinary host CodeGen. The public API is declaration-only and does not require vendor headers. Use trusted inputs. This is an out-of-tree experiment, not a full C++ compiler or a launch runtime.
 
@@ -31,10 +31,11 @@ For separately unpacked Clang headers pass `-DCLANG_INCLUDE=/path/to/include`. F
 
 ## Interface and limits
 
-* One top-level `[[clang::annotate("pto::kernel")]]` void definition, ASCII identifier. Arguments in declaration order: float pointers (`const` for inputs), exactly one nonnegative LP64 `long` block count and optional boolean predicates. One worker; contiguous non-overlapping buffers, full tiles, sufficient capacity, no index overflow. Assume the supplied declarations, not user redefinitions of primitives.
-* `VecTile<float,R,C>` is a storage handle, not a CPU array. There is no fixed tile count or global shape. `load(t, base, i)` / `store(base,t,i)` use the current induction variable: block i starts at row `i*R` in `[blocks*R,C]`. Each pointer/shape pair has its own view. `add_into(out,x,y)` requires equal shapes. Loads, adds and stores may repeat. The kernel must contain a store.
+* One top-level `[[clang::annotate("pto::kernel")]]` void definition, ASCII identifier. Arguments in declaration order: float or `_Float16` pointers (`const` for inputs), exactly one nonnegative LP64 `long` extent and optional boolean predicates. One worker; contiguous non-overlapping buffers, sufficient capacity, no index overflow. Use the supplied declarations, not user redefinitions of primitives.
+* `VecTile<T,R,C>` is a storage handle, not a CPU array. By default, `load(t, base, i)` / `store(base,t,i)` use the current block index: block i starts at row `i*R` in `[blocks*R,C]`. GM and tile dtype must agree. `neg_into(out,x)`, `add_into(out,x,y)` and `sub_into(out,x,y)` require matching types. The kernel must contain a store.
+* Optional `[[clang::annotate("pto::rows")]]` on the kernel changes the extent to the logical row count H and the transfer index to a row offset. Declare all same-height handles before one `for(long row=0;row<H;row+=16)` loop (literal step must equal R). Each iteration binds new local storage handles with `min(H-row,R)` valid rows. No cross-iteration state, partial columns or runtime branches outside the row loop. See `tests/positive/tail.cpp`.
 * Supported statements: local default-constructed tiles, aliases, simple integer constexpr declarations, static assertions, compound blocks, `if constexpr`, bool-parameter `if/else`, and `for(long i=0;i<count;++i)`. Visible void helpers take tile lvalue references and are expanded at the call site, up to 32 levels; recursion is rejected. Both paths must initialize a tile before a subsequent read. A loop might have zero iterations, so its writes do not establish initialization outside it.
-* Unsupported: arbitrary expressions, manual addresses, partial tiles, dynamic valid extents, general C++ objects, by-value tile returns, other dtypes and matrix operations. Target-specific shape, alignment, alias and hardware constraints still apply. PTOAS acceptance does not imply numerical correctness or performance.
+* Unsupported: arbitrary expressions, cleanup attributes, variably modified types, non-row-major layouts, manual addresses, general C++ objects, by-value tile returns, other dtypes and matrix operations. Target-specific shape, alignment, alias and hardware constraints still apply. PTOAS acceptance does not imply numerical correctness or performance.
 
 ## Where to extend
 
@@ -47,7 +48,7 @@ For separately unpacked Clang headers pass `-DCLANG_INCLUDE=/path/to/include`. F
 | `lib/Operations.def`, `CallLowering.cpp` | Operation registry, operand checks, helper expansion |
 | `lib/PTOIRBuilder.*` | Text backend with typed handles, SSA names, type aliases, views and region emission |
 
-To add a same-shape binary primitive, first add an independent positive and negative fixture, then declare its annotated three-reference interface in `Operations.h` and register `PTO_OP(Binary, "pto.sub", "pto::sub_into", "pto.tsub")` in `Operations.def`. The binary handler and printer are shared. A different signature or side-effect contract requires a new lowering rule, not just another mnemonic. Check the target ODS and run both PTOAS paths before claiming support.
+To add a same-type elementwise primitive, add fixtures, declare the annotated interface in `Operations.h`, then register its form, arity, annotation, qualified name and mnemonic in `Operations.def`. See the Unary/2 negation and Binary/3 subtraction entries. The first tile is written, remaining tiles are read. Other effects require a separate lowering rule. Update the test allowlist and verify both A5 paths. The generated driver rejects numeric version mismatches before loading the module; this does not guarantee ABI compatibility across distributions.
 
 ## Tests
 
@@ -64,4 +65,4 @@ for src in tests/positive/*.cpp; do
 done
 ```
 
-For optional device tests on Ascend 950PR, source CANN 9.2.2 and activate PTOAS 0.79. Copy `check-a5.sh`, `launch.cpp`, `device.cpp` and the eight generated fixtures (`v01`–`v05`, `v05_const`, `copy`, `chain`) to a scratch directory. Run `DEVICE=0 bash check-a5.sh` there, selecting an available device. This builds VPTO fat objects, links with BiSheng and compares outputs and canaries against a CPU reference for 0, 1 and 3 blocks, plus disabled stores for V04. Only these fixture ABIs are supported by this harness. It does not execute EmitC output or check out-of-bounds reads.
+For optional device tests on Ascend 950PR, source CANN 9.2.2 and activate PTOAS 0.79. Copy `check-a5.sh`, `launch.cpp`, `device.cpp` and the ten generated fixtures (`v01`–`v05`, `v05_const`, `copy`, `chain`, `arithmetic`, `tail`) to a scratch directory. Run `DEVICE=0 bash check-a5.sh` there, selecting an available device. This builds VPTO fat objects, links with BiSheng and compares outputs and canaries against a CPU reference for 0, 1 and 3 blocks, plus disabled stores for V04. For tail the logged count denotes rows (0,1,15,16,17,19,32,33). Only these fixture ABIs are supported by this harness. It does not execute EmitC output or check out-of-bounds reads.

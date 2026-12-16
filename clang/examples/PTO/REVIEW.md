@@ -11,3 +11,12 @@
 | R7 | Test parser ignores new operations | Reject unexpected operations and check new operand dependencies |
 
 The five R1/R2 negative fixtures all returned success against 0.2.0, reproducing both review findings. The other findings concern extensibility or deployment, not proven miscompiles in the original full-block f32 examples.
+
+## 0.3.0 verification
+
+- R1/R2: `tests/test_safety.py` now checks all five source diagnostics, nonzero exit and empty stdout.
+- R3: `tests/positive/tail.cpp` uses a row-offset loop, not a shortened physical step. An intermediate implementation using `set_validshape` generated VPTO text but failed object emission with `builtin.unrealized_conversion_cast` on 0.79. Allocation with loop-local valid dimensions passed all eight row counts, including H=19. This is not general setter support.
+- R4: `precision.cpp` checks distinct same-shape f16/f32 views and tile aliases. Mixed precision copy was checked through EmitC and VPTO text only. Column-major input is explicitly rejected; physical layout conversion remains future work.
+- R5/R7: `arithmetic.cpp` checks the dependency from unary negation to binary subtraction and device results. Unexpected operations fail the test allowlist. This is a subset checker, not an MLIR parser.
+- R6: `tests/verify_driver.sh` exercises installation and mismatched hosts before plugin loading. Numeric version equality is necessary but not sufficient for ABI compatibility.
+- Clang 18.1.3: 37 unittest methods and the separate CTest driver suite passed. PTOAS 0.79: 18 positive inputs × two text outputs. CANN 9.2.2 / Ascend 950PR: 38 VPTO checks across 10 fixtures, including the 27 original cases. No performance or out-of-bounds read claim.

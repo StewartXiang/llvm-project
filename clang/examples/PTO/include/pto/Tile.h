@@ -2,7 +2,9 @@
 #pragma once
 namespace pto {
 // Semantic handles, not CPU storage. Block k begins at k * Rows * Cols.
-template <class T, int Rows, int Cols> struct VecTile {
+enum class Layout { RowMajor, ColumnMajor };
+template <class T, int Rows, int Cols, Layout Order = Layout::RowMajor>
+struct VecTile {
   static_assert(Rows > 0 && Cols > 0);
   VecTile() = default;
   VecTile(const VecTile &) = delete;
